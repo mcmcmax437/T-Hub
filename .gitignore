@@ -1,0 +1,22 @@
+# Виртуальное окружение Python
+.venv/
+venv/
+
+# Служебные файлы Python и сборки
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# Данные TGVC (проекты, сессии и ключи — никогда не в Git)
+.tgvc/
+*.session
+*.session-journal
+key.json
+
+# Системное
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

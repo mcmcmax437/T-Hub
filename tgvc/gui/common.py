@@ -1,0 +1,102 @@
+"""Общие элементы интерфейса: просмотр изменений, понятные тексты ошибок, форматирование."""
+
+import difflib
+from datetime import datetime
+
+from PySide6.QtGui import QColor, QFont, QSyntaxHighlighter, QTextCharFormat
+from PySide6.QtWidgets import QPlainTextEdit
+
+from ..merge import is_text
+
+APP_NAME = "TGVC"
+MAX_DIFF_BYTES = 3 * 1024 * 1024
+
+
+def friendly_error(e: Exception) -> str:
+    name = type(e).__name__
+    known = {
+        "PhoneNumberInvalidError": "Неверный номер телефона. Укажите его в формате +380XXXXXXXXX.",
+        "PhoneCodeInvalidError": "Неверный код подтверждения.",
+        "PhoneCodeExpiredError": "Срок действия кода истёк. Запросите новый.",
+        "PasswordHashInvalidError": "Неверный облачный пароль Telegram.",
+        "ApiIdInvalidError": "Неверные api_id / api_hash. Проверьте их на my.telegram.org.",
+        "PhoneNumberBannedError": "Этот номер заблокирован в Telegram.",
+        "AuthKeyUnregisteredError": "Сессия Telegram завершена. Войдите заново.",
+        "RemoteConflict": str(e),
+        "NotLoggedIn": str(e),
+    }
+    if name in known:
+        return known[name]
+    if name == "FloodWaitError":
+        return f"Telegram просит подождать {getattr(e, 'seconds', '?')} с перед повтором."
+    if isinstance(e, (ConnectionError, OSError)) and not getattr(e, "__module__", "").startswith("tgvc"):
+        return f"Нет соединения с Telegram: {e}"
+    return str(e) or name
+
+
+def human_size(n: int) -> str:
+    for unit in ("Б", "КБ", "МБ", "ГБ"):
+        if n < 1024 or unit == "ГБ":
+            return f"{n:.0f} {unit}" if unit == "Б" else f"{n:.1f} {unit}"
+        n /= 1024
+    return str(n)
+
+
+def human_time(ts: int) -> str:
+    d = datetime.fromtimestamp(ts)
+    now = datetime.now()
+    if d.date() == now.date():
+        return "сегодня " + d.strftime("%H:%M")
+    if (now.date() - d.date()).days == 1:
+        return "вчера " + d.strftime("%H:%M")
+    return d.strftime("%d.%m.%Y %H:%M")
+
+
+def make_diff(before: bytes | None, after: bytes | None, path: str) -> str:
+    before, after = before or b"", after or b""
+    if len(before) > MAX_DIFF_BYTES or len(after) > MAX_DIFF_BYTES:
+        return f"Файл слишком большой для просмотра ({human_size(max(len(before), len(after)))})."
+    if not (is_text(before) and is_text(after)):
+        return f"Бинарный файл: {human_size(len(before))} → {human_size(len(after))}"
+    lines = list(difflib.unified_diff(
+        before.decode().splitlines(), after.decode().splitlines(),
+        f"было: {path}", f"стало: {path}", lineterm="", n=3))
+    if not lines:
+        return "Содержимое не изменилось."
+    return "\n".join(lines[2:]) if len(lines) > 2 else "\n".join(lines)
+
+
+class _DiffHighlighter(QSyntaxHighlighter):
+    def __init__(self, doc):
+        super().__init__(doc)
+        self.add = QTextCharFormat()
+        self.add.setBackground(QColor(46, 160, 67, 55))
+        self.rem = QTextCharFormat()
+        self.rem.setBackground(QColor(248, 81, 73, 55))
+        self.hunk = QTextCharFormat()
+        self.hunk.setForeground(QColor(110, 118, 255))
+        self.conf = QTextCharFormat()
+        self.conf.setBackground(QColor(255, 170, 0, 70))
+
+    def highlightBlock(self, text):
+        if text.startswith("+"):
+            self.setFormat(0, len(text), self.add)
+        elif text.startswith("-"):
+            self.setFormat(0, len(text), self.rem)
+        elif text.startswith("@@"):
+            self.setFormat(0, len(text), self.hunk)
+        elif text.startswith(("<<<<<<<", "=======", ">>>>>>>")):
+            self.setFormat(0, len(text), self.conf)
+
+
+class DiffView(QPlainTextEdit):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setReadOnly(True)
+        self.setLineWrapMode(QPlainTextEdit.NoWrap)
+        f = QFont("Cascadia Mono")
+        f.setStyleHint(QFont.Monospace)
+        f.setPointSize(10)
+        self.setFont(f)
+        self._hl = _DiffHighlighter(self.document())
+        self.setPlaceholderText("Выберите файл, чтобы увидеть изменения")

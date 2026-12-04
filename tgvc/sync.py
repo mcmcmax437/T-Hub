@@ -1,0 +1,476 @@
+"""Синхронизация с «Избранным»: push / fetch / pull / clone / get.
+
+Состояние проекта в Telegram — одно сообщение-«голова» (#tgvc_head) с
+зашифрованным файлом:
+  {project_id, name, version, default_branch,
+   refs: {ветка: коммит},
+   packs: [{msg, size, idx_off, idx_len, count}]}
+При каждом push в «Избранное» добавляются новые пакеты, а файл в «голове»
+заменяется. Поле version в подписи защищает от одновременной записи с двух
+компьютеров: если версия изменилась, push отклоняется.
+"""
+
+import json
+import os
+import tempfile
+import time
+from collections import defaultdict
+from pathlib import Path
+from typing import Callable
+
+from . import FORMAT_VERSION, config
+from .crypto import Cipher
+from .errors import MissingObject, RemoteConflict, TGVCError
+from .objects import COMMIT, LARGE, TREE, ObjectStore, compress, decompress
+from .pack import MAX_PACK_SIZE, PackWriter, decode_index, decode_object
+from .remote.base import TAG, TAG_HEAD, TAG_PACK, Remote, caption_fields
+from .repo import Repo
+
+Log = Callable[[str], None]
+GAP = 512 * 1024            # объединять соседние диапазоны, если разрыв меньше
+MAX_RANGE = 64 * 1024 * 1024  # максимальный размер одного range-запроса
+
+
+def _progress_printer(label: str):
+    state = {"last": -1}
+
+    def cb(cur: int, total: int):
+        pct = int(cur * 100 / total) if total else 100
+        if pct != state["last"]:
+            state["last"] = pct
+            print(f"\r  {label}: {pct}% ({cur / 1048576:.1f} / {total / 1048576:.1f} МБ)", end="", flush=True)
+            if pct >= 100:
+                print()
+    return cb
+
+
+# Фабрика обработчиков прогресса: label -> callback(cur, total).
+# Графический интерфейс подменяет её, чтобы показывать полосу прогресса.
+progress_factory = _progress_printer
+
+
+# ---- список проектов ------------------------------------------------------------
+
+def list_projects(remote: Remote) -> list[dict]:
+    out = []
+    for m in remote.search(TAG_HEAD):
+        f = caption_fields(m.text)
+        if "id" in f:
+            out.append({"msg": m.id, "name": f.get("project", "?"), "id": f["id"],
+                        "version": int(f.get("version", 0)), "size": m.size})
+    return out
+
+
+def find_project(remote: Remote, query: str) -> dict:
+    projects = list_projects(remote)
+    hits = [p for p in projects if p["id"] == query] or [p for p in projects if p["name"] == query]
+    if not hits:
+        raise TGVCError(f"Проект «{query}» не найден в «Избранном». Список: tgvc projects")
+    if len(hits) > 1:
+        ids = ", ".join(p["id"] for p in hits)
+        raise TGVCError(f"Несколько проектов с именем «{query}». Укажите id: {ids}")
+    return hits[0]
+
+
+# ---- удалённый проект -----------------------------------------------------------
+
+class RemoteProject:
+    def __init__(self, remote: Remote, cipher: Cipher, project_id: str, name: str,
+                 head_msg: int | None, log: Log = print):
+        self.remote = remote
+        self.cipher = cipher
+        self.project_id = project_id
+        self.name = name
+        self.head_msg = head_msg
+        self.head: dict | None = None
+        self.log = log
+        self._loc: dict | None = None
+
+    def _aad(self) -> bytes:
+        return b"head:" + self.project_id.encode()
+
+    def load(self) -> dict | None:
+        self._loc = None
+        if self.head_msg is None:
+            self.head = None
+            return None
+        msg = self.remote.get(self.head_msg)
+        if msg is None:
+            raise TGVCError("Сообщение проекта в «Избранном» не найдено — возможно, оно удалено.")
+        f = caption_fields(msg.text)
+        if f.get("key") and self.cipher.fingerprint and f["key"] != self.cipher.fingerprint:
+            raise TGVCError("Проект зашифрован другим ключом (другой пароль TGVC).")
+        data = self.remote.read_range(self.head_msg, 0, msg.size)
+        head = json.loads(decompress(self.cipher.decrypt(data, self._aad())))
+        if head["project_id"] != self.project_id:
+            raise TGVCError("Сообщение-голова принадлежит другому проекту.")
+        if head.get("format", 1) > FORMAT_VERSION:
+            raise TGVCError("Проект создан более новой версией TGVC. Обновите программу.")
+        self.head = head
+        return head
+
+    def new_head(self, default_branch: str) -> dict:
+        return {"format": FORMAT_VERSION, "project_id": self.project_id, "name": self.name,
+                "version": 0, "default_branch": default_branch, "refs": {}, "packs": []}
+
+    def save_head(self, head: dict) -> None:
+        caption = (f"{TAG} {TAG_HEAD}\n"
+                   f"project: {self.name}\n"
+                   f"id: {self.project_id}\n"
+                   f"version: {head['version']}\n"
+                   f"key: {self.cipher.fingerprint}\n"
+                   f"Служебное сообщение TGVC (состояние проекта). Не удаляйте его.")
+        data = self.cipher.encrypt(compress(json.dumps(head).encode()), self._aad())
+        filename = f"{self.name}.{self.project_id}.head.tgvc"
+        if self.head_msg is None:
+            self.head_msg = self.remote.send_bytes(data, filename, caption)
+        else:
+            msg = self.remote.get(self.head_msg)
+            if msg is None:
+                raise TGVCError("Сообщение проекта в «Избранном» удалено.")
+            current = int(caption_fields(msg.text).get("version", -1))
+            if current != head["version"] - 1:
+                raise RemoteConflict(
+                    "Проект в Telegram изменился с другого устройства. Выполните tgvc pull и повторите push.")
+            self.remote.replace_file(self.head_msg, data, filename, caption)
+        self.head = head
+        self._loc = None
+
+    # ---- индекс объектов ---------------------------------------------------------
+
+    def _index_cache(self, msg: int) -> Path:
+        return config.cache_dir() / "packidx" / f"{self.project_id}-{msg}.json"
+
+    def pack_index(self, pack: dict) -> dict:
+        p = self._index_cache(pack["msg"])
+        idx = config.read_json(p)
+        if idx is None:
+            idx = decode_index(self.cipher, self.remote.read_range(pack["msg"], pack["idx_off"], pack["idx_len"]))
+            config.write_json(p, idx)
+        return idx
+
+    def locations(self) -> dict[str, tuple[int, int, int]]:
+        if self._loc is None:
+            loc = {}
+            for pack in (self.head or {}).get("packs", []):
+                for oid, (off, ln) in self.pack_index(pack).items():
+                    loc[oid] = (pack["msg"], off, ln)
+            self._loc = loc
+        return self._loc
+
+    # ---- скачивание объектов -----------------------------------------------------
+
+    def fetch(self, ids: list[str], sink: Callable[[str, bytes], None]) -> None:
+        if not ids:
+            return
+        loc = self.locations()
+        sizes = {p["msg"]: p["size"] for p in self.head["packs"]}
+        by_pack = defaultdict(list)
+        for oid in dict.fromkeys(ids):
+            if oid not in loc:
+                raise MissingObject(f"Объект {oid[:12]} отсутствует в Telegram — данные проекта повреждены.")
+            msg, off, ln = loc[oid]
+            by_pack[msg].append((off, ln, oid))
+
+        for msg, items in by_pack.items():
+            items.sort()
+            need = sum(i[1] for i in items)
+            if sizes[msg] > 8 * 1024 * 1024 and need > 0.6 * sizes[msg]:
+                # почти весь пакет нужен — выгоднее скачать целиком
+                fd, tmp = tempfile.mkstemp(suffix=".tgvc")
+                os.close(fd)
+                try:
+                    self.remote.download(msg, tmp, progress_factory("скачивание пакета"))
+                    with open(tmp, "rb") as f:
+                        for off, ln, oid in items:
+                            f.seek(off)
+                            sink(oid, decode_object(self.cipher, oid, f.read(ln)))
+                finally:
+                    os.remove(tmp)
+                continue
+            group: list = []
+            for item in items + [None]:
+                if item is not None and group:
+                    start = group[0][0]
+                    end = group[-1][0] + group[-1][1]
+                    if item[0] - end <= GAP and item[0] + item[1] - start <= MAX_RANGE:
+                        group.append(item)
+                        continue
+                if group:
+                    start = group[0][0]
+                    end = max(o + l for o, l, _ in group)
+                    data = self.remote.read_range(msg, start, end - start)
+                    for off, ln, oid in group:
+                        sink(oid, decode_object(self.cipher, oid, data[off - start: off - start + ln]))
+                group = [item] if item is not None else []
+
+    def fetch_many(self, ids: list[str]) -> dict[str, bytes]:
+        out: dict[str, bytes] = {}
+        self.fetch(ids, out.__setitem__)
+        return out
+
+
+# ---- полнота данных -------------------------------------------------------------
+# Правило: если объект есть в локальном хранилище, то есть и всё, на что он
+# ссылается. Поэтому родительские объекты сохраняются после дочерних.
+
+def ensure_files(rp: RemoteProject, store: ObjectStore, files: list[str]) -> None:
+    files = [f for f in dict.fromkeys(files) if not store.has(f)]
+    larges: list[tuple[str, bytes]] = []
+
+    def sink(oid, raw):
+        if raw[:1] == LARGE:
+            larges.append((oid, raw))
+        else:
+            store.put_raw(raw, oid)
+
+    rp.fetch(files, sink)
+    chunks = [c for _, raw in larges for c in json.loads(raw[1:])["chunks"] if not store.has(c)]
+    rp.fetch(list(dict.fromkeys(chunks)), lambda o, r: store.put_raw(r, o))
+    for oid, raw in larges:
+        store.put_raw(raw, oid)
+
+
+def ensure_trees(rp: RemoteProject, store: ObjectStore, roots: list[str]) -> None:
+    frontier = [t for t in dict.fromkeys(roots) if t and not store.has(t)]
+    seen = set(frontier)
+    held: list[tuple[str, bytes]] = []
+    files: list[str] = []
+    while frontier:
+        got = rp.fetch_many(frontier)
+        nxt = []
+        for oid in frontier:
+            raw = got[oid]
+            if raw[:1] != TREE:
+                raise TGVCError(f"Объект {oid[:12]} должен быть деревом.")
+            held.append((oid, raw))
+            for _name, kind, cid, _size in json.loads(raw[1:]):
+                if cid in seen or store.has(cid):
+                    continue
+                seen.add(cid)
+                (nxt if kind == "d" else files).append(cid)
+        frontier = nxt
+    ensure_files(rp, store, files)
+    for oid, raw in reversed(held):
+        store.put_raw(raw, oid)
+
+
+def ensure_commits(rp: RemoteProject, store: ObjectStore, tips: list[str]) -> int:
+    frontier = [c for c in dict.fromkeys(tips) if c and not store.has(c)]
+    seen = set(frontier)
+    held: list[tuple[str, bytes]] = []
+    trees: list[str] = []
+    while frontier:
+        got = rp.fetch_many(frontier)
+        nxt = []
+        for oid in frontier:
+            raw = got[oid]
+            if raw[:1] != COMMIT:
+                raise TGVCError(f"Объект {oid[:12]} должен быть коммитом.")
+            held.append((oid, raw))
+            c = json.loads(raw[1:])
+            trees.append(c["tree"])
+            for p in c["parents"]:
+                if p not in seen and not store.has(p):
+                    seen.add(p)
+                    nxt.append(p)
+        frontier = nxt
+    ensure_trees(rp, store, trees)
+    for oid, raw in reversed(held):
+        store.put_raw(raw, oid)
+    return len(held)
+
+
+# ---- операции над репозиторием -----------------------------------------------------
+
+def remote_for(repo: Repo, remote: Remote, cipher: Cipher, log: Log = print) -> RemoteProject:
+    return RemoteProject(remote, cipher, repo.cfg["project_id"], repo.cfg["name"],
+                         repo.cfg.get("head_msg"), log)
+
+
+def push(repo: Repo, remote: Remote, cipher: Cipher, branches: list[str] | None = None,
+         log: Log = print) -> str:
+    rp = remote_for(repo, remote, cipher, log)
+    head = rp.load() or rp.new_head(repo.branch or "main")
+    branches = branches or ([repo.branch] if repo.branch else [])
+    if not branches:
+        raise TGVCError("Вы не на ветке. Укажите ветку: tgvc push <ветка>")
+
+    store = repo.store
+    updates = {}
+    for br in branches:
+        tip = repo.refs["heads"].get(br)
+        if not tip:
+            raise TGVCError(f"Локальной ветки {br} нет или в ней нет коммитов.")
+        rtip = head["refs"].get(br)
+        if rtip == tip:
+            continue
+        if rtip and not (store.has(rtip) and repo.is_ancestor(rtip, tip)):
+            raise TGVCError(f"В Telegram в ветке {br} есть коммиты, которых нет у вас. Выполните tgvc pull.")
+        updates[br] = tip
+    if not updates:
+        return "Всё актуально, отправлять нечего."
+
+    rloc = rp.locations()
+    meta: list[str] = []
+    blobs: list[str] = []
+    seen: set[str] = set()
+
+    def walk_file(oid):
+        if oid in rloc or oid in seen:
+            return
+        seen.add(oid)
+        t, payload = store.get(oid)
+        if t == LARGE:
+            meta.append(oid)
+            for c in json.loads(payload)["chunks"]:
+                if c not in rloc and c not in seen:
+                    seen.add(c)
+                    blobs.append(c)
+        else:
+            blobs.append(oid)
+
+    def walk_tree(tid):
+        if tid in rloc or tid in seen:
+            return
+        seen.add(tid)
+        meta.append(tid)
+        for _name, kind, cid, _size in store.get_json(tid, TREE):
+            walk_tree(cid) if kind == "d" else walk_file(cid)
+
+    stack = list(updates.values())
+    while stack:
+        cid = stack.pop()
+        if cid in rloc or cid in seen:
+            continue
+        seen.add(cid)
+        meta.append(cid)
+        c = store.get_json(cid, COMMIT)
+        walk_tree(c["tree"])
+        stack.extend(c["parents"])
+
+    new_packs = []
+    objects = meta + blobs
+    log(f"Новых объектов: {len(objects)}")
+    tmpdir = tempfile.mkdtemp(prefix="tgvc-")
+    try:
+        i = 0
+        while i < len(objects):
+            n = len(head["packs"]) + len(new_packs) + 1
+            path = os.path.join(tmpdir, f"pack{n}.tgvc")
+            w = PackWriter(path, cipher)
+            while i < len(objects) and (w.size < MAX_PACK_SIZE or not w.index):
+                w.add(objects[i], store.get_raw(objects[i]))
+                i += 1
+            info = w.finish()
+            filename = f"{repo.cfg['name']}.{repo.cfg['project_id']}.pack{n}.tgvc"
+            caption = (f"{TAG} {TAG_PACK}\nproject: {repo.cfg['name']}\nid: {repo.cfg['project_id']}\n"
+                       f"objects: {info['count']}\nСлужебный пакет данных TGVC. Не удаляйте его.")
+            msg = remote.send_file(path, filename, caption, progress_factory(f"загрузка пакета {n}"))
+            os.remove(path)
+            pack = {"msg": msg, **info}
+            config.write_json(rp._index_cache(msg), w.index)
+            new_packs.append(pack)
+    finally:
+        for f in os.listdir(tmpdir):
+            os.remove(os.path.join(tmpdir, f))
+        os.rmdir(tmpdir)
+
+    head = dict(head)
+    head["packs"] = head["packs"] + new_packs
+    head["refs"] = {**head["refs"], **updates}
+    head["version"] = head["version"] + 1
+    head["updated"] = int(time.time())
+    rp.save_head(head)
+
+    repo.cfg["head_msg"] = rp.head_msg
+    repo.refs["remote"] = dict(head["refs"])
+    repo.save()
+    return "Отправлено: " + ", ".join(f"{b} → {c[:10]}" for b, c in updates.items())
+
+
+def fetch(repo: Repo, remote: Remote, cipher: Cipher, log: Log = print) -> RemoteProject | None:
+    rp = remote_for(repo, remote, cipher, log)
+    head = rp.load()
+    if head is None:
+        return None
+    n = ensure_commits(rp, repo.store, list(head["refs"].values()))
+    repo.refs["remote"] = dict(head["refs"])
+    repo.save()
+    if n:
+        log(f"Получено новых коммитов: {n}")
+    return rp
+
+
+def pull(repo: Repo, remote: Remote, cipher: Cipher, log: Log = print) -> tuple[str, list[str]]:
+    if not repo.branch:
+        raise TGVCError("Вы не на ветке. Выберите ветку: tgvc checkout <ветка>")
+    rp = fetch(repo, remote, cipher, log)
+    if rp is None:
+        return "Проект ещё не отправлен в Telegram (сделайте push).", []
+    tip = rp.head["refs"].get(repo.branch)
+    if not tip:
+        return f"Ветки {repo.branch} в Telegram нет.", []
+    return repo.merge(tip, f"telegram/{repo.branch}")
+
+
+def clone(remote: Remote, cipher: Cipher, query: str, dest: Path | None,
+          branch: str | None = None, log: Log = print) -> Repo:
+    info = find_project(remote, query)
+    dest = Path(dest or info["name"])
+    if dest.exists() and any(dest.iterdir()):
+        raise TGVCError(f"Папка {dest} не пуста.")
+    rp = RemoteProject(remote, cipher, info["id"], info["name"], info["msg"], log)
+    head = rp.load()
+    branch = branch or head.get("default_branch", "main")
+    if branch not in head["refs"]:
+        raise TGVCError(f"Ветки {branch} нет. Есть: {', '.join(head['refs']) or '—'}")
+    repo = Repo.create(dest, info["name"], project_id=info["id"], head_msg=info["msg"], branch=branch)
+    log(f"Скачивание проекта «{info['name']}»…")
+    ensure_commits(rp, repo.store, list(head["refs"].values()))
+    repo.refs["remote"] = dict(head["refs"])
+    repo.refs["heads"][branch] = head["refs"][branch]
+    repo.save()
+    repo._apply({}, repo.head_flat())
+    return repo
+
+
+def get(remote: Remote, cipher: Cipher, query: str, path: str, dest: Path,
+        branch: str | None = None, log: Log = print) -> int:
+    """Скачивает файл или папку проекта без создания репозитория. Возвращает число файлов."""
+    info = find_project(remote, query)
+    rp = RemoteProject(remote, cipher, info["id"], info["name"], info["msg"], log)
+    head = rp.load()
+    branch = branch or head.get("default_branch", "main")
+    tip = head["refs"].get(branch) or (branch if branch in rp.locations() else None)
+    if not tip:
+        raise TGVCError(f"Ветка или коммит {branch} не найдены.")
+    store = ObjectStore(config.cache_dir() / "objects")  # общий кеш объектов
+
+    def load_json(oid):
+        # промежуточные объекты не кладём в кеш, чтобы не нарушить правило полноты
+        raw = store.get_raw(oid) if store.has(oid) else rp.fetch_many([oid])[oid]
+        return json.loads(raw[1:])
+
+    tree = load_json(tip)["tree"]
+    parts = [p for p in path.replace("\\", "/").strip("/").split("/") if p]
+    kind, oid = "d", tree
+    for i, part in enumerate(parts):
+        if kind != "d":
+            raise TGVCError(f"{'/'.join(parts[:i])} — это файл, а не папка.")
+        entry = next((e for e in load_json(oid) if e[0] == part), None)
+        if entry is None:
+            raise TGVCError(f"Путь не найден: {'/'.join(parts[:i + 1])}")
+        _, kind, oid, _ = entry
+
+    dest = Path(dest)
+    if kind == "f":
+        ensure_files(rp, store, [oid])
+        target = dest / parts[-1] if dest.is_dir() else dest
+        store.write_file(oid, target)
+        return 1
+    ensure_trees(rp, store, [oid])
+    flat = store.flatten(oid)
+    for rel, (fid, _) in flat.items():
+        store.write_file(fid, dest / rel)
+    return len(flat)
