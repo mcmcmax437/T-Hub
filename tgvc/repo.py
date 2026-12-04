@@ -196,7 +196,8 @@ class Repo:
             st = files[rel]
             flat[rel] = (oid, size)
             new_cache[rel] = [st.st_size, st.st_mtime_ns, oid]
-        config.write_json(self.dir / "index.json", new_cache)
+        if new_cache != cache:  # опрос из интерфейса не должен переписывать файл без изменений
+            config.write_json(self.dir / "index.json", new_cache)
         return flat
 
     def head_flat(self) -> dict[str, tuple[str, int]]:

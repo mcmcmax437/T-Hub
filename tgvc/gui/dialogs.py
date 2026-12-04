@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPixmap
 from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
                                QPushButton, QVBoxLayout, QWidget)
 
+from ..i18n import source_of, tr
 from . import theme
 from .painting import icon
 
@@ -124,16 +125,17 @@ class StyledDialog(QDialog):
 
 
 def _action_for(title: str):
+    src = source_of(title)  # заголовок уже переведён — сравниваем по русскому исходнику
     for prefix, label, danger in _ACTIONS:
-        if title.startswith(prefix):
-            return label, danger
-    return "Да", False
+        if src.startswith(prefix):
+            return tr(label), danger
+    return tr("Да"), False
 
 
 def question(parent, title: str, text: str, buttons=None, default=None) -> QMessageBox.StandardButton:
     label, danger = _action_for(title)
     d = StyledDialog(parent, title, "danger" if danger else "question", text)
-    no = d.add_button("Отмена" if label != "Да" else "Нет", QMessageBox.No)
+    no = d.add_button(tr("Отмена") if label != tr("Да") else tr("Нет"), QMessageBox.No)
     yes = d.add_button(label, QMessageBox.Yes, "danger" if danger else "accent")
     (no if default == QMessageBox.No else yes).setFocus()
     d.exec()
@@ -141,7 +143,7 @@ def question(parent, title: str, text: str, buttons=None, default=None) -> QMess
 
 
 def warning(parent, title: str, text: str, *_) -> QMessageBox.StandardButton:
-    d = StyledDialog(parent, title, "error" if title.startswith("Ошибка") else "warn", text)
+    d = StyledDialog(parent, title, "error" if source_of(title).startswith("Ошибка") else "warn", text)
     d.add_button("OK", QMessageBox.Ok, "accent").setFocus()
     d.exec()
     return QMessageBox.Ok
@@ -158,10 +160,13 @@ def get_text(parent, title: str, label: str, echo=QLineEdit.Normal, text: str = 
     d = StyledDialog(parent, title, "changes", label)
     edit = QLineEdit(text)
     edit.setEchoMode(echo)
+    if echo == QLineEdit.Password:
+        from .common import add_reveal
+        add_reveal(edit)
     edit.setObjectName("big")
     edit.selectAll()
     d.add_widget(edit)
-    d.add_button("Отмена", None)
+    d.add_button(tr("Отмена"), None)
     ok = d.add_button("OK", True, "accent")
     edit.returnPressed.connect(ok.click)
     edit.setFocus()
@@ -177,7 +182,7 @@ def get_item(parent, title: str, label: str, items, current: int = 0, editable: 
     box.setEditable(editable)
     box.setCurrentIndex(current)
     d.add_widget(box)
-    d.add_button("Отмена", None)
+    d.add_button(tr("Отмена"), None)
     d.add_button("OK", True, "accent")
     box.setFocus()
     accepted = d.exec() == QDialog.Accepted

@@ -28,6 +28,8 @@ def key_fingerprint(salt: bytes) -> str:
 
 
 class Cipher:
+    plain = False
+
     def __init__(self, key: bytes, fingerprint: str = ""):
         self.key = key  # нужен быстрому ядру (Rust) для шифрования пакетов
         self._aes = AESGCM(key)
@@ -44,3 +46,23 @@ class Cipher:
             raise TGVCError(
                 "Не удалось расшифровать данные: неверный ключ или данные повреждены."
             ) from None
+
+
+class PlainCipher:
+    """Режим без шифрования: данные уходят в Telegram как есть (служебные — только сжатыми).
+
+    Файлы проекта в этом режиме отправляются обычными документами с настоящими
+    именами, поэтому их видно и можно открыть прямо в «Избранном».
+    """
+    plain = True
+    key = None
+    fingerprint = "plain"
+
+    def encrypt(self, data: bytes, aad: bytes = b"") -> bytes:
+        return data
+
+    def decrypt(self, blob: bytes, aad: bytes = b"") -> bytes:
+        return blob
+
+
+PLAIN = PlainCipher()

@@ -9,7 +9,7 @@ import getpass
 import os
 
 from . import config
-from .crypto import VERIFY_PLAINTEXT, Cipher, derive_key, key_fingerprint
+from .crypto import PLAIN, VERIFY_PLAINTEXT, Cipher, PlainCipher, derive_key, key_fingerprint
 from .errors import NotLoggedIn, TGVCError
 from .remote.base import TAG, TAG_KEY, Remote, caption_fields
 
@@ -97,8 +97,39 @@ def has_local_key() -> bool:
     return bool(config.read_json(config.key_path()))
 
 
-def load_cipher() -> Cipher:
+def encryption_chosen() -> bool:
+    """Пользователь уже ответил, шифровать ли данные (вопрос задаётся один раз)."""
+    return "encryption" in config.load_config()
+
+
+def encryption_on() -> bool:
+    """Шифровать новые проекты. По умолчанию — да (так было до появления выбора)."""
+    v = config.load_config().get("encryption", True)
+    return str(v).strip().lower() not in ("false", "off", "0", "no", "нет")
+
+
+def set_encryption(on: bool) -> None:
+    cfg = config.load_config()
+    cfg["encryption"] = bool(on)
+    config.save_config(cfg)
+
+
+def stored_cipher() -> Cipher | None:
+    """Ключ из ~/.tgvc/key.json, если пароль шифрования уже вводили на этом компьютере."""
     data = config.read_json(config.key_path())
     if not data:
-        raise NotLoggedIn("Ключ шифрования не настроен. Выполните: tgvc login")
+        return None
     return Cipher(bytes.fromhex(data["key"]), data["fingerprint"])
+
+
+def load_cipher() -> Cipher | PlainCipher:
+    """Режим для новых проектов: ключ шифрования или PLAIN, если шифрование выключено.
+
+    Уже отправленные проекты сохраняют свой режим (см. sync.RemoteProject.load).
+    """
+    if not encryption_on():
+        return PLAIN
+    cipher = stored_cipher()
+    if cipher is None:
+        raise NotLoggedIn("Ключ шифрования не настроен. Выполните: tgvc login")
+    return cipher

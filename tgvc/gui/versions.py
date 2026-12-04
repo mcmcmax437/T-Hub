@@ -12,13 +12,14 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QHBoxLayout, QHe
                                QVBoxLayout, QWidget)
 
 from .. import config, sync
+from ..i18n import tr, tr_msg
 from ..objects import LARGE
 from ..repo import Repo
 from . import dialogs, theme
 from .common import MAX_DIFF_BYTES, DiffView, friendly_error, human_size, human_time, make_diff
 
-CHANGE_MARK = {"A": ("+", theme.GREEN, "добавлен"), "M": ("~", theme.YELLOW, "изменён"),
-               "D": ("−", theme.RED, "удалён")}
+CHANGE_MARK = {"A": ("+", theme.GREEN, tr("Файл добавлен")), "M": ("~", theme.YELLOW, tr("Файл изменён")),
+               "D": ("−", theme.RED, tr("Файл удалён"))}
 
 
 def auto_push() -> bool:
@@ -35,14 +36,14 @@ class VersionsWindow(QDialog):
         self.root: str | None = None
         self.snap: dict | None = None
         self._head = object()
-        self.setWindowTitle("Изменения и история")
+        self.setWindowTitle(tr("Изменения и история"))
         self.resize(1100, 700)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 12, 16, 12)
         self.tabs = QTabWidget()
         lay.addWidget(self.tabs)
-        self.tabs.addTab(self._build_changes(), "Изменения")
-        self.tabs.addTab(self._build_history(), "История")
+        self.tabs.addTab(self._build_changes(), tr("Изменения"))
+        self.tabs.addTab(self._build_history(), tr("История"))
 
     # ---- данные ----------------------------------------------------------------------
 
@@ -50,7 +51,7 @@ class VersionsWindow(QDialog):
         if root != self.root:
             self._head = object()
         self.root, self.snap = root, snap
-        self.setWindowTitle(f"{snap['name']} — изменения и история")
+        self.setWindowTitle(tr("{name} — изменения и история", name=snap['name']))
         self.merge_banner.setVisible(bool(snap["merge_head"]))
         cur = self.changes.currentItem()
         cur_path = cur.data(Qt.UserRole)[1] if cur else None
@@ -63,7 +64,7 @@ class VersionsWindow(QDialog):
                 mark, color, word = CHANGE_MARK[kind]
                 it = QListWidgetItem(f"{mark}  {path}")
                 it.setForeground(QColor(color))
-                it.setToolTip(f"Файл {word}")
+                it.setToolTip(word)
                 it.setData(Qt.UserRole, (kind, path))
                 self.changes.addItem(it)
                 if path == cur_path:
@@ -71,9 +72,9 @@ class VersionsWindow(QDialog):
             self.changes.blockSignals(False)
             self._show_change_diff(self.changes.currentItem())
         n = len(keys)
-        self.changes_title.setText(f"Изменённых файлов: {n}" if n else "Все изменения зафиксированы")
-        self.btn_commit.setText(f"Сохранить версию ({n})" if n else "Сохранить версию")
-        self.tabs.setTabText(0, f"Изменения ({n})" if n else "Изменения")
+        self.changes_title.setText(tr("Изменённых файлов: {n}", n=n) if n else tr("Все изменения зафиксированы"))
+        self.btn_commit.setText(tr("Сохранить версию ({n})", n=n) if n else tr("Сохранить версию"))
+        self.tabs.setTabText(0, tr("Изменения ({n})", n=n) if n else tr("Изменения"))
         if snap["head"] != self._head:
             self._head = snap["head"]
             self._reload_history()
@@ -87,8 +88,8 @@ class VersionsWindow(QDialog):
         w = QWidget()
         outer = QVBoxLayout(w)
         outer.setContentsMargins(0, 8, 0, 0)
-        self.merge_banner = QLabel("Идёт слияние с конфликтами. Исправьте отмеченные файлы "
-                                   "(маркеры <<<<<<< ======= >>>>>>>) и сохраните версию.")
+        self.merge_banner = QLabel(tr("Идёт слияние с конфликтами. Исправьте отмеченные файлы "
+                                      "(маркеры <<<<<<< ======= >>>>>>>) и сохраните версию."))
         self.merge_banner.setWordWrap(True)
         self.merge_banner.setObjectName("banner")
         self.merge_banner.hide()
@@ -106,15 +107,15 @@ class VersionsWindow(QDialog):
         self.changes.currentItemChanged.connect(self._show_change_diff)
         ll.addWidget(self.changes, 1)
         self.commit_msg = QPlainTextEdit()
-        self.commit_msg.setPlaceholderText("Что изменилось? (Ctrl+Enter — сохранить)")
+        self.commit_msg.setPlaceholderText(tr("Что изменилось? (Ctrl+Enter — сохранить)"))
         self.commit_msg.setFixedHeight(80)
         ll.addWidget(self.commit_msg)
         row = QHBoxLayout()
-        self.push_after = QCheckBox("Сразу отправить в Telegram")
+        self.push_after = QCheckBox(tr("Сразу отправить в Telegram"))
         self.push_after.setChecked(auto_push())
         row.addWidget(self.push_after)
         row.addStretch(1)
-        self.btn_commit = QPushButton("Сохранить версию")
+        self.btn_commit = QPushButton(tr("Сохранить версию"))
         self.btn_commit.setObjectName("accent")
         self.btn_commit.clicked.connect(self._commit)
         row.addWidget(self.btn_commit)
@@ -139,7 +140,8 @@ class VersionsWindow(QDialog):
         new_size = fp.stat().st_size if fp.exists() else 0
         if max(old_size, new_size) > MAX_DIFF_BYTES:
             self.change_diff.setPlainText(
-                f"Файл слишком большой для построчного просмотра: {human_size(old_size)} → {human_size(new_size)}")
+                tr("Файл слишком большой для построчного просмотра: {old} → {new}",
+                   old=human_size(old_size), new=human_size(new_size)))
             return
         before = repo.store.read_file_bytes(flat[path][0]) if path in flat else None
         after = fp.read_bytes() if fp.exists() else None
@@ -150,11 +152,11 @@ class VersionsWindow(QDialog):
             return
         msg = self.commit_msg.toPlainText().strip()
         if not self.snap["changes"] and not self.snap["merge_head"]:
-            dialogs.information(self, "Нечего сохранять", "Изменений нет.")
+            dialogs.information(self, tr("Нечего сохранять"), tr("Изменений нет."))
             return
         if not msg:
             self.commit_msg.setFocus()
-            self.commit_msg.setPlaceholderText("Сначала опишите, что изменилось")
+            self.commit_msg.setPlaceholderText(tr("Сначала опишите, что изменилось"))
             return
         root, push = self.root, self.push_after.isChecked()
 
@@ -163,14 +165,15 @@ class VersionsWindow(QDialog):
             cid = repo.commit(msg)
             if cid and push and repo.branch:
                 r, c = self.worker.remote_and_key()
-                return f"Версия {cid[:10]} сохранена. " + sync.push(repo, r, c, log=lambda *_: None)
-            return f"Версия {cid[:10]} сохранена" if cid else "Изменений нет"
+                return (tr("Версия {id} сохранена.", id=cid[:10]) + " "
+                        + tr_msg(sync.push(repo, r, c, log=lambda *_: None)))
+            return tr("Версия {id} сохранена.", id=cid[:10]) if cid else tr("Изменений нет.")
 
         def ok(text):
             self.commit_msg.clear()
             self.changed.emit(text)
 
-        self.worker.submit(fn, ok, self._error, "Сохранение версии…")
+        self.worker.submit(fn, ok, self._error, tr("Сохранение версии…"))
 
     # ---- история ----------------------------------------------------------------------------
 
@@ -179,10 +182,10 @@ class VersionsWindow(QDialog):
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 8, 0, 0)
         row = QHBoxLayout()
-        b1 = QPushButton("Открыть эту версию")
-        b1.setToolTip("Переключить папку проекта на выбранную версию (только просмотр)")
+        b1 = QPushButton(tr("Открыть эту версию"))
+        b1.setToolTip(tr("Переключить папку проекта на выбранную версию (только просмотр)"))
         b1.clicked.connect(self._checkout_commit)
-        b2 = QPushButton("Новая ветка отсюда…")
+        b2 = QPushButton(tr("Новая ветка отсюда…"))
         b2.clicked.connect(self._branch_from_commit)
         row.addWidget(b1)
         row.addWidget(b2)
@@ -191,7 +194,7 @@ class VersionsWindow(QDialog):
         vs = QSplitter(Qt.Vertical)
         self.history = QTreeWidget()
         self.history.setObjectName("panel")
-        self.history.setHeaderLabels(["Описание", "Автор", "Дата", "Версия"])
+        self.history.setHeaderLabels([tr("Описание"), tr("Автор"), tr("Дата"), tr("Версия")])
         self.history.setRootIsDecorated(False)
         self.history.setUniformRowHeights(True)
         self.history.header().setSectionResizeMode(0, QHeaderView.Stretch)
@@ -205,7 +208,7 @@ class VersionsWindow(QDialog):
         self.commit_files.currentItemChanged.connect(self._show_commit_file)
         hs.addWidget(self.commit_files)
         self.commit_diff = DiffView()
-        self.commit_diff.setPlaceholderText("Выберите версию и файл")
+        self.commit_diff.setPlaceholderText(tr("Выберите версию и файл"))
         hs.addWidget(self.commit_diff)
         hs.setSizes([320, 700])
         vs.addWidget(hs)
@@ -234,7 +237,7 @@ class VersionsWindow(QDialog):
                 f.setBold(True)
                 it.setFont(0, f)
             if len(c["parents"]) > 1:
-                it.setForeground(0, QColor(theme.PURPLE))
+                it.setForeground(0, QColor(theme.LINK))
             items.append(it)
         self.history.addTopLevelItems(items)
         self.commit_files.clear()
@@ -248,12 +251,13 @@ class VersionsWindow(QDialog):
         repo = self._repo()
         cid = item.data(0, Qt.UserRole)
         c = repo.read_commit(cid)
-        self.commit_diff.setPlainText(f"Версия {cid}\nАвтор: {c['author']}\nДата: {human_time(c['time'])}\n\n{c['message']}")
+        self.commit_diff.setPlainText(f"{tr('Версия')} {cid}\n{tr('Автор')}: {c['author']}\n"
+                                     f"{tr('Дата')}: {human_time(c['time'])}\n\n{c['message']}")
         for kind, path, old, new in repo.commit_changes(cid):
             mark, color, word = CHANGE_MARK[kind]
             li = QListWidgetItem(f"{mark}  {path}")
             li.setForeground(QColor(color))
-            li.setToolTip(f"Файл {word}")
+            li.setToolTip(word)
             li.setData(Qt.UserRole, (path, old, new))
             self.commit_files.addItem(li)
 
@@ -263,7 +267,7 @@ class VersionsWindow(QDialog):
         path, old, new = item.data(Qt.UserRole)
         repo = self._repo()
         if any(o and repo.store.get(o)[0] == LARGE for o in (old, new)):
-            self.commit_diff.setPlainText("Файл слишком большой для построчного просмотра.")
+            self.commit_diff.setPlainText(tr("Файл слишком большой для построчного просмотра."))
             return
         rd = lambda oid: repo.store.read_file_bytes(oid) if oid else None
         self.commit_diff.setPlainText(make_diff(rd(old), rd(new), path))
@@ -271,7 +275,7 @@ class VersionsWindow(QDialog):
     def _selected_commit(self) -> str | None:
         it = self.history.currentItem()
         if not it:
-            dialogs.information(self, "История", "Выберите версию в списке.")
+            dialogs.information(self, tr("История"), tr("Выберите версию в списке."))
             return None
         return it.data(0, Qt.UserRole)
 
@@ -281,21 +285,21 @@ class VersionsWindow(QDialog):
             return
         force = False
         if self.snap and self.snap["changes"]:
-            r = dialogs.question(self, "Незафиксированные изменения",
-                                     "Есть несохранённые изменения. Отбросить их и открыть выбранную версию?",
+            r = dialogs.question(self, tr("Незафиксированные изменения"),
+                                 tr("Есть несохранённые изменения. Отбросить их и открыть выбранную версию?"),
                                      QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if r != QMessageBox.Yes:
                 return
             force = True
         root = self.root
         self.worker.submit(lambda: Repo(Path(root)).checkout(cid, force=force), self.changed.emit, self._error,
-                           "Переключение версии…")
+                           tr("Переключение версии…"))
 
     def _branch_from_commit(self):
         cid = self._selected_commit()
         if not cid:
             return
-        name, ok = dialogs.get_text(self, "Новая ветка", f"Имя ветки (от версии {cid[:10]}):")
+        name, ok = dialogs.get_text(self, tr("Новая ветка"), tr("Имя ветки (от версии {id}):", id=cid[:10]))
         if ok and name.strip():
             root, name = self.root, name.strip()
 
@@ -304,10 +308,10 @@ class VersionsWindow(QDialog):
                 repo.create_branch(name, cid)
                 return repo.checkout(name)
 
-            self.worker.submit(fn, self.changed.emit, self._error, "Создание ветки…")
+            self.worker.submit(fn, self.changed.emit, self._error, tr("Создание ветки…"))
 
     def _error(self, e):
-        dialogs.warning(self, "Ошибка", friendly_error(e))
+        dialogs.warning(self, tr("Ошибка"), friendly_error(e))
         self.changed.emit("")
 
 
@@ -319,7 +323,7 @@ class FileHistoryDialog(QDialog):
         super().__init__(parent)
         self.root, self.rel = root, rel
         self.repo = Repo(Path(root))
-        self.setWindowTitle(f"Версии файла — {Path(rel).name}")
+        self.setWindowTitle(tr("Версии файла — {name}", name=Path(rel).name))
         self.resize(760, 460)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 14, 16, 14)
@@ -328,7 +332,7 @@ class FileHistoryDialog(QDialog):
         lay.addWidget(t)
         self.list = QTreeWidget()
         self.list.setObjectName("panel")
-        self.list.setHeaderLabels(["Версия", "Описание", "Дата", "Размер"])
+        self.list.setHeaderLabels([tr("Версия"), tr("Описание"), tr("Дата"), tr("Размер")])
         self.list.setRootIsDecorated(False)
         self.list.header().setSectionResizeMode(1, QHeaderView.Stretch)
         lay.addWidget(self.list, 1)
@@ -340,15 +344,15 @@ class FileHistoryDialog(QDialog):
             it.setData(0, Qt.UserRole, (cid, oid))
             self.list.addTopLevelItem(it)
         if not versions:
-            self.list.addTopLevelItem(QTreeWidgetItem(["", "Файл ещё не сохранялся в истории", "", ""]))
+            self.list.addTopLevelItem(QTreeWidgetItem(["", tr("Файл ещё не сохранялся в истории"), "", ""]))
         row = QHBoxLayout()
-        for text, fn in (("Открыть", self._open), ("Сохранить как…", self._save_as),
-                         ("Восстановить эту версию", self._restore)):
+        for text, fn in ((tr("Открыть"), self._open), (tr("Сохранить как…"), self._save_as),
+                         (tr("Восстановить эту версию"), self._restore)):
             b = QPushButton(text)
             b.clicked.connect(fn)
             row.addWidget(b)
         row.addStretch(1)
-        close = QPushButton("Закрыть")
+        close = QPushButton(tr("Закрыть"))
         close.clicked.connect(self.accept)
         row.addWidget(close)
         lay.addLayout(row)
@@ -359,7 +363,7 @@ class FileHistoryDialog(QDialog):
         it = self.list.currentItem()
         data = it.data(0, Qt.UserRole) if it else None
         if not data:
-            dialogs.information(self, "Версии", "Выберите версию.")
+            dialogs.information(self, tr("Версии"), tr("Выберите версию."))
         return data
 
     def _open(self):
@@ -372,7 +376,7 @@ class FileHistoryDialog(QDialog):
     def _save_as(self):
         d = self._selected()
         if d:
-            dest, _ = QFileDialog.getSaveFileName(self, "Сохранить версию как", Path(self.rel).name)
+            dest, _ = QFileDialog.getSaveFileName(self, tr("Сохранить версию как"), Path(self.rel).name)
             if dest:
                 self.repo.store.write_file(d[1], Path(dest))
 
@@ -380,10 +384,10 @@ class FileHistoryDialog(QDialog):
         d = self._selected()
         if not d:
             return
-        r = dialogs.question(self, "Восстановить версию",
-                                 "Заменить текущий файл выбранной версией?\n"
-                                 "Текущее содержимое останется в истории, если оно было сохранено.")
+        r = dialogs.question(self, tr("Восстановить версию"),
+                             tr("Заменить текущий файл выбранной версией?") + "\n"
+                             + tr("Текущее содержимое останется в истории, если оно было сохранено."))
         if r == QMessageBox.Yes:
             self.repo.store.write_file(d[1], Path(self.root) / self.rel)
-            self.restored.emit(f"Восстановлена версия файла {Path(self.rel).name}")
+            self.restored.emit(tr("Восстановлена версия файла {name}", name=Path(self.rel).name))
             self.accept()

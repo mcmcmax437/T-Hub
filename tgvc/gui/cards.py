@@ -13,6 +13,7 @@ from PySide6.QtCore import (QAbstractListModel, QEvent, QModelIndex, QObject, QP
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QImageReader, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QAbstractItemView, QListView, QStyle, QStyledItemDelegate
 
+from ..i18n import tr
 from . import theme
 from .painting import icon, kind_of, paint_file_icon, paint_folder
 
@@ -215,12 +216,12 @@ class CardDelegate(QStyledItemDelegate):
             p.drawPixmap(int(r.x() + 14), int(r.center().y() - 14), self.plus_icon)
             p.setPen(QColor(theme.TEXT))
             p.setFont(self.f_title)
-            p.drawText(r.adjusted(54, 0, 0, 0), Qt.AlignVCenter, "Загрузить файлы")
+            p.drawText(r.adjusted(54, 0, 0, 0), Qt.AlignVCenter, tr("Загрузить файлы"))
             return
         p.drawPixmap(int(r.center().x() - 14), int(r.center().y() - 30), self.plus_icon)
         p.setPen(QColor(theme.TEXT))
         p.setFont(self.f_title)
-        p.drawText(QRectF(r.x(), r.center().y() + 8, r.width(), 24), Qt.AlignCenter, "Загрузить файлы")
+        p.drawText(QRectF(r.x(), r.center().y() + 8, r.width(), 24), Qt.AlignCenter, tr("Загрузить файлы"))
 
     def _paint_folder_card(self, p, r, it):
         paint_folder(p, QRectF(r.x() + 18, r.y() + 20, 48, 40), it.get("color", theme.FOLDER_COLORS[0]))
@@ -288,9 +289,9 @@ class CardDelegate(QStyledItemDelegate):
         area = QRectF(r.x() + 1, r.y() + 1, r.width() - 2, 124)
         self._preview(p, area, it, 11, True)
         if it.get("status") == "A":
-            self._badge(p, r.x() + 10, r.y() + 10, "новый", theme.GREEN)
+            self._badge(p, r.x() + 10, r.y() + 10, tr("новый"), theme.GREEN)
         elif it.get("status") == "M":
-            self._badge(p, r.x() + 10, r.y() + 10, "изменён", theme.YELLOW)
+            self._badge(p, r.x() + 10, r.y() + 10, tr("изменён"), theme.YELLOW)
         tw = r.width() - 28
         p.setPen(QColor(theme.TEXT))
         p.setFont(self.f_title)
@@ -354,6 +355,15 @@ class CardView(QListView):
             self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
             self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         thumbs().updated.connect(self.model_.refresh_key)
+
+    def mousePressEvent(self, e):
+        # волна от точки нажатия по карточке (клик, двойной клик и меню работают как прежде)
+        idx = self.indexAt(e.position().toPoint())
+        if idx.isValid() and e.button() in (Qt.LeftButton, Qt.RightButton):
+            from .effects import ripple_on
+            rect = QRectF(self.delegate.card_rect(self.visualRect(idx)))
+            ripple_on(self.viewport(), e.position(), rect, 10 if self.delegate.list_mode else 12)
+        super().mousePressEvent(e)
 
     def set_list_mode(self, on: bool):
         self.delegate.list_mode = on

@@ -2,23 +2,28 @@
 
 import json
 import os
+import re
+import shutil
 import zlib
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QSettings, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFileDialog, QFrame, QHBoxLayout,
                                QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressBar,
                                QPushButton, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 from .. import __version__, config, sync
+from ..i18n import tr, tr_msg
 from ..repo import DIRNAME, Repo
 from . import dialogs, theme
 from .browser import ProjectBrowser, files_word, folders_word
 from .settings_page import SettingsPage, default_projects_dir
 from .cards import CardView
 from .common import APP_NAME, friendly_error
+from .effects import DropOverlay
 from .painting import icon
+from .versions import auto_push
 
 ICON_PATH = os.path.join(os.path.dirname(__file__), "icon.png")
 
@@ -85,6 +90,62 @@ def startup_sync(worker) -> list[str]:
     return updated
 
 
+def dropped_paths(mime) -> list[str]:
+    """Локальные файлы и папки из перетаскивания (ссылки и текст не принимаем)."""
+    if not mime.hasUrls():
+        return []
+    return [u.toLocalFile() for u in mime.urls() if u.isLocalFile() and u.toLocalFile()
+            and Path(u.toLocalFile()).exists()]
+
+
+def _trackable(folder: str) -> bool:
+    """Папку можно отслеживать на месте, если это не корень диска и не домашняя/системная папка."""
+    p = Path(folder).resolve()
+    home = Path.home().resolve()
+    banned = {home, home / "Desktop", home / "Documents", home / "Downloads", home / "Pictures",
+              home / "OneDrive", Path(os.environ.get("SystemRoot", "C:/Windows")).resolve()}
+    return p.parent != p and p not in banned and home not in [p] and not str(p).startswith(str(config.home()))
+
+
+def safe_folder_name(name: str) -> str:
+    return re.sub(r'[<>:"/\\|?*]+', "_", name).strip(" .") or "Project"
+
+
+class DropFilter(QObject):
+    """Ловит перетаскивание файлов над любым местом главного окна (включая поля ввода и списки)."""
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self._hide = QTimer(self)
+        self._hide.setSingleShot(True)
+        self._hide.setInterval(80)  # переход курсора между виджетами не должен мигать подложкой
+        self._hide.timeout.connect(win.drop_overlay.hide)
+
+    def eventFilter(self, obj, ev):
+        t = ev.type()
+        if t not in (QEvent.DragEnter, QEvent.DragMove, QEvent.DragLeave, QEvent.Drop):
+            return False
+        if not isinstance(obj, QWidget) or obj.window() is not self.win:
+            return False
+        if t == QEvent.DragLeave:
+            self._hide.start()
+            return False
+        paths = dropped_paths(ev.mimeData())
+        if not paths:
+            return False
+        ev.setDropAction(Qt.CopyAction)
+        ev.accept()
+        if t == QEvent.DragEnter:
+            self._hide.stop()
+            self.win.show_drop_overlay()
+        elif t == QEvent.Drop:
+            self._hide.stop()
+            self.win.drop_overlay.hide()
+            QTimer.singleShot(0, lambda: self.win.handle_drop(paths))
+        return True
+
+
 class MainWindow(QMainWindow):
     logout_requested = Signal()
     reset_requested = Signal()
@@ -121,6 +182,13 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self.settings)
         root.addWidget(self.pages, 1)
 
+        # перетаскивание файлов в любое место окна
+        self.setAcceptDrops(True)
+        self.drop_overlay = DropOverlay(central)
+        self._drop_filter = DropFilter(self)
+        from PySide6.QtWidgets import QApplication
+        QApplication.instance().installEventFilter(self._drop_filter)
+
         worker.bridge.busy.connect(self._on_busy)
         worker.bridge.progress.connect(self._on_progress)
         self._msg_timer = QTimer(self)
@@ -154,7 +222,7 @@ class MainWindow(QMainWindow):
         tl = QVBoxLayout()
         tl.setSpacing(0)
         tl.addWidget(_label(APP_NAME, "title"))
-        sub = _label("Контроль версий в Telegram", "muted")
+        sub = _label(tr("Контроль версий в Telegram"), "muted")
         sub.setStyleSheet("font-size: 8.5pt;")
         tl.addWidget(sub)
         logo_row.addLayout(tl)
@@ -165,7 +233,7 @@ class MainWindow(QMainWindow):
         sl.addSpacing(10)
 
         self.nav = QButtonGroup(self)
-        for i, (ic, text) in enumerate((("folder", "Проекты"), ("star", "Избранное"), ("gear", "Настройки"))):
+        for i, (ic, text) in enumerate((("folder", tr("Проекты")), ("star", tr("Избранное")), ("gear", tr("Настройки")))):
             b = QPushButton("  " + text)
             b.setObjectName("navButton")
             b.setIcon(icon(ic, theme.TEXT, 18))
@@ -190,7 +258,7 @@ class MainWindow(QMainWindow):
         al = QVBoxLayout()
         al.setSpacing(0)
         self.account_name = _label("Telegram")
-        self.account_state = _label("● подключение…", "muted")
+        self.account_state = _label("● " + tr("подключение…"), "muted")
         al.addWidget(self.account_name)
         al.addWidget(self.account_state)
         acc.addLayout(al)
@@ -214,13 +282,13 @@ class MainWindow(QMainWindow):
     def set_account(self, name: str, connected: bool | None = True, username: str | None = None):
         self.account_name.setText(name or "Telegram")
         if connected is None:
-            self.account_state.setText("● вход не выполнен")
+            self.account_state.setText("● " + tr("вход не выполнен"))
             self.account_state.setStyleSheet(f"color: {theme.MUTED};")
         elif connected:
-            self.account_state.setText("● подключено")
+            self.account_state.setText("● " + tr("подключено"))
             self.account_state.setStyleSheet(f"color: {theme.GREEN};")
         else:
-            self.account_state.setText("● нет связи")
+            self.account_state.setText("● " + tr("нет связи"))
             self.account_state.setStyleSheet(f"color: {theme.RED};")
         self.settings.set_account(name, connected, username)
         if connected:
@@ -228,11 +296,11 @@ class MainWindow(QMainWindow):
             if not self._startup_synced and config.load_config().get("sync_on_startup", True):
                 self._startup_synced = True
                 self.worker.submit(lambda: startup_sync(self.worker), self._on_startup_sync, lambda e: None,
-                                   "Проверка обновлений в Telegram…")
+                                   tr("Проверка обновлений в Telegram…"))
 
     def _on_startup_sync(self, updated: list[str]):
         if updated:
-            self.show_message("Обновлено из Telegram: " + ", ".join(updated))
+            self.show_message(tr("Обновлено из Telegram: {names}", names=", ".join(updated)))
             if self.current:
                 self.browser.refresh()
             self.reload_projects()
@@ -245,10 +313,10 @@ class MainWindow(QMainWindow):
         self.worker.submit(fn, lambda me: self.set_account(me["name"], True, me.get("username")),
                            lambda e: (self.set_account(self.account_name.text(), False),
                                       self.show_message(friendly_error(e), 15000)),
-                           "Переподключение к Telegram…")
+                           tr("Переподключение к Telegram…"))
 
     def show_message(self, text: str, ms: int = 9000):
-        self.msg_label.setText(text)
+        self.msg_label.setText(tr_msg(text))
         self._msg_timer.start(ms)
 
     def _on_busy(self, busy: bool, label: str):
@@ -265,7 +333,7 @@ class MainWindow(QMainWindow):
             self.progress.show()
             self.progress.setRange(0, 1000)
             self.progress.setValue(int(cur * 1000 / total))
-            self.busy_label.setText(f"{label}: {cur * 100 // total}%  ·  {cur / 1048576:.1f} / {total / 1048576:.1f} МБ")
+            self.busy_label.setText(f"{tr_msg(label)}: {cur * 100 // total}%  ·  {cur / 1048576:.1f} / {total / 1048576:.1f} {tr('МБ')}")
 
     def _nav(self, i: int):
         if i == 2:
@@ -273,7 +341,7 @@ class MainWindow(QMainWindow):
             return
         self.pages.setCurrentIndex(0)
         self.favorites_mode = i == 1
-        self.page_title.setText("Избранное" if self.favorites_mode else "Проекты")
+        self.page_title.setText(tr("Избранное") if self.favorites_mode else tr("Проекты"))
         self.page_icon.setPixmap(icon("star" if self.favorites_mode else "folder", theme.TEXT, 22).pixmap(22, 22))
         self.reload_projects()
 
@@ -291,12 +359,12 @@ class MainWindow(QMainWindow):
         self.page_icon = QLabel()
         self.page_icon.setPixmap(icon("folder", theme.TEXT, 22).pixmap(22, 22))
         head.addWidget(self.page_icon)
-        self.page_title = _label("Проекты", "title")
+        self.page_title = _label(tr("Проекты"), "title")
         head.addWidget(self.page_title)
         head.addStretch(1)
         self.search = QLineEdit()
         self.search.setObjectName("search")
-        self.search.setPlaceholderText(f"Поиск в {APP_NAME}…            Ctrl+K")
+        self.search.setPlaceholderText(tr("Поиск в {app}…", app=APP_NAME) + "            Ctrl+K")
         self.search.addAction(icon("search", theme.MUTED, 18), QLineEdit.LeadingPosition)
         self.search.setClearButtonEnabled(True)
         self.search.setFixedWidth(440)
@@ -304,7 +372,7 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+K"), self, activated=lambda: (self.search.setFocus(), self.search.selectAll()))
         head.addWidget(self.search)
         head.addStretch(1)
-        b_new = QPushButton("  Новый проект")
+        b_new = QPushButton("  " + tr("Новый проект"))
         b_new.setObjectName("accent")
         b_new.setIcon(icon("plus", "#ffffff", 16))
         b_new.clicked.connect(self.new_project)
@@ -314,8 +382,8 @@ class MainWindow(QMainWindow):
         more.setIcon(icon("more", theme.TEXT, 18))
         more.setPopupMode(QToolButton.InstantPopup)
         m = QMenu(self)
-        m.addAction("Открыть существующий проект…", self.open_existing)
-        m.addAction("Обновить список из Telegram", self.refresh_cloud)
+        m.addAction(tr("Открыть существующий проект…"), self.open_existing)
+        m.addAction(tr("Обновить список из Telegram"), self.refresh_cloud)
         more.setMenu(m)
         head.addWidget(more)
         lay.addLayout(head)
@@ -334,13 +402,17 @@ class MainWindow(QMainWindow):
         empty = QWidget()
         el = QVBoxLayout(empty)
         el.addStretch(1)
-        t = _label("Выберите проект или создайте новый", "title")
+        t = _label(tr("Выберите проект или создайте новый"), "title")
         t.setAlignment(Qt.AlignCenter)
         el.addWidget(t)
-        d = _label("Проект — это папка на компьютере, все версии которой хранятся в вашем «Избранном» Telegram.",
+        d = _label(tr("Проект — это папка на компьютере, все версии которой хранятся в вашем «Избранном» Telegram."),
                    "muted")
         d.setAlignment(Qt.AlignCenter)
         el.addWidget(d)
+        hint = _label(tr("Или просто перетащите файлы и папки в это окно."), "muted")
+        hint.setAlignment(Qt.AlignCenter)
+        el.addSpacing(6)
+        el.addWidget(hint)
         el.addStretch(2)
         self.content.addWidget(empty)
         self.browser = ProjectBrowser(self.worker)
@@ -376,19 +448,19 @@ class MainWindow(QMainWindow):
             for p in self.cloud_projects:
                 if p["id"] in local_ids or (q and q not in p["name"].lower()):
                     continue
-                items.append({"kind": "cloud", "title": p["name"], "subtitle": "в Telegram · не скачан",
+                items.append({"kind": "cloud", "title": p["name"], "subtitle": tr("в Telegram · не скачан"),
                               "project": p, "color": theme.FOLDER_COLORS[1], "accent_select": True,
-                              "tooltip": "Проект есть в «Избранном», но не скачан на этот компьютер"})
+                              "tooltip": tr("Проект есть в «Избранном», но не скачан на этот компьютер")})
         self.projects.set_items(items)
         for i, it in enumerate(items):
             if it.get("path") == self.current:
                 self.projects.setCurrentIndex(self.projects.model_.index(i))
         self.projects.setVisible(bool(items))
         if not items:
-            self.no_projects.setText("Среди проектов ничего не найдено." if q else
-                                     "В избранном пока нет проектов — добавьте их через меню «⋯» на карточке."
+            self.no_projects.setText(tr("Среди проектов ничего не найдено.") if q else
+                                     tr("В избранном пока нет проектов — добавьте их через меню «⋯» на карточке.")
                                      if self.favorites_mode else
-                                     "Проектов пока нет. Нажмите «Новый проект», чтобы начать.")
+                                     tr("Проектов пока нет. Нажмите «Новый проект», чтобы начать."))
         self.no_projects.setVisible(not items)
 
     def refresh_cloud(self):
@@ -404,6 +476,8 @@ class MainWindow(QMainWindow):
 
     def _project_clicked(self, index):
         it = index.data(Qt.UserRole + 1)
+        if not it:  # клик мимо карточки (журнал показывал TypeError)
+            return
         if it["kind"] == "project":
             self.open_project(it["path"])
         else:
@@ -422,20 +496,20 @@ class MainWindow(QMainWindow):
         it = index.data(Qt.UserRole + 1)
         m = QMenu(self)
         if it["kind"] == "cloud":
-            m.addAction("Скачать проект…", lambda: self._clone(it["project"]))
-            m.addAction("Скачать папку или файл…", lambda: self._get_part(it["project"]))
+            m.addAction(tr("Скачать проект…"), lambda: self._clone(it["project"]))
+            m.addAction(tr("Скачать папку или файл…"), lambda: self._get_part(it["project"]))
         else:
             path = it["path"]
-            m.addAction("Открыть", lambda: self.open_project(path))
-            m.addAction("Открыть в проводнике", lambda: os.startfile(path))
-            m.addAction("Убрать из избранного" if it["favorite"] else "Добавить в избранное",
+            m.addAction(tr("Открыть"), lambda: self.open_project(path))
+            m.addAction(tr("Открыть в проводнике"), lambda: os.startfile(path))
+            m.addAction(tr("Убрать из избранного") if it["favorite"] else tr("Добавить в избранное"),
                         lambda: self._toggle_favorite(path))
-            colors = m.addMenu("Цвет папки")
+            colors = m.addMenu(tr("Цвет папки"))
             for c in theme.FOLDER_COLORS:
                 a = colors.addAction(icon("folder", c, 16), "", lambda c=c: self._set_color(path, c))
                 a.setIconVisibleInMenu(True)
             m.addSeparator()
-            m.addAction("Убрать из списка", lambda: self._forget(path))
+            m.addAction(tr("Убрать из списка"), lambda: self._forget(path))
         m.exec(gpos)
 
     def _toggle_favorite(self, path):
@@ -454,8 +528,8 @@ class MainWindow(QMainWindow):
             self.browser.folder_icon.setPixmap(__import__("tgvc.gui.browser", fromlist=["x"]).folder_pixmap(color))
 
     def _forget(self, path):
-        r = dialogs.question(self, "Убрать из списка",
-                                 "Убрать проект из списка? Папка на компьютере и данные в Telegram останутся.")
+        r = dialogs.question(self, tr("Убрать из списка"),
+                             tr("Убрать проект из списка? Папка на компьютере и данные в Telegram останутся."))
         if r != QMessageBox.Yes:
             return
         config.forget_project(path)
@@ -468,7 +542,7 @@ class MainWindow(QMainWindow):
     # ---- создание / открытие / скачивание -------------------------------------------------------
 
     def new_project(self):
-        folder = QFileDialog.getExistingDirectory(self, "Папка проекта (существующая или новая пустая)",
+        folder = QFileDialog.getExistingDirectory(self, tr("Папка проекта (существующая или новая пустая)"),
                                                   default_projects_dir())
         if not folder:
             return
@@ -476,20 +550,20 @@ class MainWindow(QMainWindow):
             config.remember_project(folder)
             self.open_project(folder)
             return
-        name, ok = dialogs.get_text(self, "Новый проект", "Название проекта:", text=Path(folder).name)
+        name, ok = dialogs.get_text(self, tr("Новый проект"), tr("Название проекта:"), text=Path(folder).name)
         if not ok or not name.strip():
             return
         try:
             Repo.create(Path(folder), name.strip())
         except Exception as e:  # noqa: BLE001
-            dialogs.warning(self, "Ошибка", friendly_error(e))
+            dialogs.warning(self, tr("Ошибка"), friendly_error(e))
             return
         config.remember_project(folder)
         self.open_project(folder)
-        self.show_message("Проект создан. Загрузите файлы или сохраните первую версию.")
+        self.show_message(tr("Проект создан. Загрузите файлы или сохраните первую версию."))
 
     def open_existing(self):
-        folder = QFileDialog.getExistingDirectory(self, "Папка проекта", default_projects_dir())
+        folder = QFileDialog.getExistingDirectory(self, tr("Папка проекта"), default_projects_dir())
         if not folder:
             return
         try:
@@ -501,13 +575,13 @@ class MainWindow(QMainWindow):
         self.open_project(str(repo.root))
 
     def _clone(self, p: dict):
-        parent = QFileDialog.getExistingDirectory(self, f"Куда скачать проект «{p['name']}»?",
+        parent = QFileDialog.getExistingDirectory(self, tr("Куда скачать проект «{name}»?", name=p['name']),
                                                   default_projects_dir())
         if not parent:
             return
         dest = Path(parent) / p["name"]
         if dest.exists() and any(dest.iterdir()):
-            dialogs.warning(self, APP_NAME, f"Папка {dest} уже существует и не пуста.")
+            dialogs.warning(self, APP_NAME, tr("Папка {path} уже существует и не пуста.", path=dest))
             return
 
         def fn():
@@ -517,18 +591,18 @@ class MainWindow(QMainWindow):
         def ok(path):
             config.remember_project(path)
             self.open_project(path)
-            self.show_message(f"Проект скачан в {path}")
+            self.show_message(tr("Проект скачан в {path}", path=path))
 
-        self.worker.submit(fn, ok, lambda e: dialogs.warning(self, "Ошибка", friendly_error(e)),
-                           f"Скачивание «{p['name']}»…")
+        self.worker.submit(fn, ok, lambda e: dialogs.warning(self, tr("Ошибка"), friendly_error(e)),
+                           tr("Скачивание «{name}»…", name=p['name']))
 
     def _get_part(self, p: dict):
-        path, ok = dialogs.get_text(self, "Скачать часть проекта",
-                                        "Путь внутри проекта (например src/app или README.md).\n"
-                                        "Пусто — весь проект без истории:")
+        path, ok = dialogs.get_text(self, tr("Скачать часть проекта"),
+                                    tr("Путь внутри проекта (например src/app или README.md).") + "\n"
+                                    + tr("Пусто — весь проект без истории:"))
         if not ok:
             return
-        dest = QFileDialog.getExistingDirectory(self, "Куда сохранить?", default_projects_dir())
+        dest = QFileDialog.getExistingDirectory(self, tr("Куда сохранить?"), default_projects_dir())
         if not dest:
             return
 
@@ -537,16 +611,182 @@ class MainWindow(QMainWindow):
             return sync.get(r, c, p["id"], path.strip(), Path(dest), log=lambda *_: None)
 
         def ok_(n):
-            self.show_message(f"Скачано файлов: {n}")
+            self.show_message(tr("Скачано файлов: {n}", n=n))
             os.startfile(dest)
 
-        self.worker.submit(fn, ok_, lambda e: dialogs.warning(self, "Ошибка", friendly_error(e)), "Скачивание…")
+        self.worker.submit(fn, ok_, lambda e: dialogs.warning(self, tr("Ошибка"), friendly_error(e)), tr("Скачивание…"))
+
+    # ---- перетаскивание файлов ----------------------------------------------------------------
+
+    def show_drop_overlay(self):
+        if self.current:
+            self.drop_overlay.show_text(
+                tr("Отпустите, чтобы загрузить"),
+                tr("Копии файлов попадут в «{place}» и сохранятся как новая версия. "
+                   "Дальше TGVC отслеживает именно эти копии.", place=self.browser.drop_target()))
+        else:
+            self.drop_overlay.show_text(
+                tr("Отпустите, чтобы создать проект"),
+                tr("Проект не открыт — файлы можно сделать новым проектом или добавить в существующий."))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.drop_overlay.isVisible():
+            self.drop_overlay.setGeometry(self.centralWidget().rect())
+
+    def _show_projects_page(self):
+        if self.pages.currentIndex() != 0:
+            self.pages.setCurrentIndex(0)
+            self.nav.button(1 if self.favorites_mode else 0).setChecked(True)
+
+    def handle_drop(self, paths: list[str]):
+        self.raise_()
+        self.activateWindow()
+        if self.current:  # открыт проект — загружаем в текущую папку
+            self._show_projects_page()
+            self.browser.upload(paths)
+            return
+        if len(paths) == 1 and (Path(paths[0]) / DIRNAME).is_dir():  # перетащили сам проект TGVC
+            config.remember_project(paths[0])
+            self._show_projects_page()
+            self.open_project(paths[0])
+            return
+        choice = self._ask_drop_target(paths)
+        if choice == "track":
+            self._track_in_place(paths[0])
+        elif choice == "create":
+            self._project_from_drop(paths)
+        elif choice == "add":
+            self._add_drop_to_project(paths)
+
+    def _ask_drop_target(self, paths: list[str]):
+        single_dir = len(paths) == 1 and Path(paths[0]).is_dir() and _trackable(paths[0])
+        d = dialogs.StyledDialog(self, tr("Куда загрузить файлы?"), "upload",
+                                 tr("Сейчас не открыт ни один проект. Создайте из этих файлов новый проект "
+                                    "или добавьте их в существующий."))
+        if single_dir:
+            d.setMaximumWidth(820)  # четыре кнопки не помещаются в стандартную ширину
+            d.add_text(tr("«Отслеживать папку» — TGVC будет следить за изменениями прямо в этой папке, "
+                          "как GitHub Desktop. «Скопировать в проект» — создаст отдельную копию."))
+        names = "\n".join("• " + Path(p).name + ("/" if Path(p).is_dir() else "") for p in paths[:8])
+        if len(paths) > 8:
+            names += "\n" + tr(" и ещё {n}", n=len(paths) - 8).strip()
+        d.add_text(names)
+        d.add_button(tr("Отмена"), None)
+        if config.known_projects():
+            d.add_button(tr("Добавить в проект…"), "add")
+        if single_dir:
+            d.add_button(tr("Скопировать в проект"), "create")
+            d.add_button(tr("Отслеживать папку"), "track", "accent").setFocus()
+        else:
+            d.add_button(tr("Создать проект"), "create", "accent").setFocus()
+        d.exec()
+        return d.result_value
+
+    def _project_from_drop(self, paths: list[str]):
+        single_dir = len(paths) == 1 and Path(paths[0]).is_dir()
+        default = (Path(paths[0]).name if single_dir else
+                   Path(paths[0]).stem if len(paths) == 1 else tr("Новый проект"))
+        name, ok = dialogs.get_text(self, tr("Новый проект"), tr("Название проекта:"), text=default)
+        if not ok or not name.strip():
+            return
+        name = name.strip()
+        base = Path(default_projects_dir())
+        dest, i = base / safe_folder_name(name), 2
+        while dest.exists() and any(dest.iterdir()):
+            dest = base / f"{safe_folder_name(name)} ({i})"
+            i += 1
+        push = auto_push()
+        skip = shutil.ignore_patterns(DIRNAME)
+
+        def fn():
+            repo = Repo.create(dest, name)
+            for p in paths:
+                src = Path(p)
+                if single_dir:  # содержимое папки становится проектом
+                    shutil.copytree(src, dest, dirs_exist_ok=True, ignore=skip)
+                elif src.is_dir():
+                    shutil.copytree(src, dest / src.name, dirs_exist_ok=True, ignore=skip)
+                else:
+                    shutil.copy2(src, dest / src.name)
+            repo = Repo(dest)
+            cid = repo.commit(tr("Первая версия"))
+            sent = ""
+            if cid and push and repo.branch:
+                try:
+                    r, c = self.worker.remote_and_key()
+                    sync.push(repo, r, c, log=lambda *_: None)
+                    sent = "ok"
+                except Exception as e:  # noqa: BLE001 — проект уже создан, сообщаем об ошибке отправки
+                    sent = friendly_error(e)
+            return str(dest), sent
+
+        def ok_(res):
+            path, sent = res
+            config.remember_project(path)
+            self._show_projects_page()
+            self.open_project(path)
+            msg = tr("Проект «{name}» создан в {path}", name=name, path=Path(path).parent.name or path)
+            if sent == "ok":
+                msg += " " + tr("и отправлен в Telegram.")
+            elif sent:
+                msg += " " + tr("Отправить в Telegram не удалось: {error}", error=sent)
+            self.show_message(msg, 12000)
+
+        self.worker.submit(fn, ok_, lambda e: dialogs.warning(self, tr("Ошибка"), friendly_error(e)),
+                           tr("Создание проекта…"))
+
+    def _track_in_place(self, folder: str):
+        """Сделать перетащенную папку проектом прямо на месте: дальше изменения в ней видны сразу."""
+        name, ok = dialogs.get_text(self, tr("Новый проект"), tr("Название проекта:"), text=Path(folder).name)
+        if not ok or not name.strip():
+            return
+        name, push = name.strip(), auto_push()
+
+        def fn():
+            Repo.create(Path(folder), name)
+            repo = Repo(Path(folder))
+            cid = repo.commit(tr("Первая версия"))
+            sent = ""
+            if cid and push and repo.branch:
+                try:
+                    r, c = self.worker.remote_and_key()
+                    sync.push(repo, r, c, log=lambda *_: None)
+                    sent = "ok"
+                except Exception as e:  # noqa: BLE001
+                    sent = friendly_error(e)
+            return str(Path(folder).resolve()), sent
+
+        def ok_(res):
+            path, sent = res
+            config.remember_project(path)
+            self._show_projects_page()
+            self.open_project(path)
+            msg = tr("Папка «{name}» теперь отслеживается.", name=Path(path).name)
+            if sent == "ok":
+                msg += " " + tr("Первая версия отправлена в Telegram.")
+            elif sent:
+                msg += " " + tr("Отправить в Telegram не удалось: {error}", error=sent)
+            self.show_message(msg, 12000)
+
+        self.worker.submit(fn, ok_, lambda e: dialogs.warning(self, tr("Ошибка"), friendly_error(e)),
+                           tr("Создание проекта…"))
+
+    def _add_drop_to_project(self, paths: list[str]):
+        projects = [(project_info(p)["name"], p) for p in config.known_projects()]
+        name, ok = dialogs.get_item(self, tr("Добавить в проект"), tr("Проект:"), [n for n, _ in projects], 0, False)
+        if not ok:
+            return
+        path = next(p for n, p in projects if n == name)
+        self._show_projects_page()
+        self.open_project(path)
+        self.browser.upload(paths)
 
     # ---- прочее --------------------------------------------------------------------------------
 
     def _logout(self):
-        r = dialogs.question(self, "Выход", "Выйти из аккаунта Telegram на этом компьютере?\n"
-                                 "Проекты на компьютере и данные в «Избранном» останутся.")
+        r = dialogs.question(self, tr("Выход"), tr("Выйти из аккаунта Telegram на этом компьютере?") + "\n"
+                             + tr("Проекты на компьютере и данные в «Избранном» останутся."))
         if r == QMessageBox.Yes:
             self.logout_requested.emit()
 

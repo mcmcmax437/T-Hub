@@ -6,12 +6,19 @@
    refs: {ветка: коммит},
    packs: [{msg, size, idx_off, idx_len, count}]}
 При каждом push в «Избранное» добавляются новые пакеты, а файл в «голове»
-заменяется. Поле version в подписи защищает от одновременной записи с двух
+заменяется.
+
+Проект без шифрования (key: plain в подписи «головы»): голова и пакеты не
+зашифрованы, а каждый файл отправляется отдельным обычным документом с настоящим
+именем — его видно в «Избранном». Где лежит файл, записано в head["files"]:
+{id объекта: [сообщение, "B" | "L"]}. Режим проекта выбирается при первой
+отправке и дальше не меняется. Поле version в подписи защищает от одновременной записи с двух
 компьютеров: если версия изменилась, push отклоняется.
 """
 
 import json
 import os
+import shutil
 import tempfile
 import time
 from collections import defaultdict
@@ -19,11 +26,11 @@ from pathlib import Path
 from typing import Callable
 
 from . import FORMAT_VERSION, config
-from .crypto import Cipher
+from .crypto import PLAIN, Cipher
 from .errors import MissingObject, RemoteConflict, TGVCError
-from .objects import COMMIT, LARGE, TREE, ObjectStore, compress, decompress
-from .pack import decode_index, open_objects, write_pack
-from .remote.base import TAG, TAG_HEAD, TAG_PACK, Remote, caption_fields
+from .objects import BLOB, COMMIT, LARGE, TREE, ObjectStore, compress, decompress, object_id
+from .pack import MAX_PACK_SIZE, decode_index, open_objects, write_pack
+from .remote.base import TAG, TAG_FILE, TAG_HEAD, TAG_PACK, Remote, caption_fields
 from .repo import Repo
 
 Log = Callable[[str], None]
@@ -57,7 +64,8 @@ def list_projects(remote: Remote) -> list[dict]:
         f = caption_fields(m.text)
         if "id" in f:
             out.append({"msg": m.id, "name": f.get("project", "?"), "id": f["id"],
-                        "version": int(f.get("version", 0)), "size": m.size})
+                        "version": int(f.get("version", 0)), "size": m.size,
+                        "encrypted": f.get("key") != PLAIN.fingerprint})
     return out
 
 
@@ -97,9 +105,7 @@ class RemoteProject:
         msg = self.remote.get(self.head_msg)
         if msg is None:
             raise TGVCError("Сообщение проекта в «Избранном» не найдено — возможно, оно удалено.")
-        f = caption_fields(msg.text)
-        if f.get("key") and self.cipher.fingerprint and f["key"] != self.cipher.fingerprint:
-            raise TGVCError("Проект зашифрован другим ключом (другой пароль TGVC).")
+        self.cipher = self._cipher_for(caption_fields(msg.text).get("key", ""))
         data = self.remote.read_range(self.head_msg, 0, msg.size)
         head = json.loads(decompress(self.cipher.decrypt(data, self._aad())))
         if head["project_id"] != self.project_id:
@@ -108,6 +114,25 @@ class RemoteProject:
             raise TGVCError("Проект создан более новой версией TGVC. Обновите программу.")
         self.head = head
         return head
+
+    def _cipher_for(self, key: str):
+        """Режим уже отправленного проекта задаёт его «голова», а не текущая настройка."""
+        if key == PLAIN.fingerprint:
+            return PLAIN
+        cipher = self.cipher
+        if cipher.plain:  # шифрование выключено, но проект зашифрован — нужен сохранённый ключ
+            from .keys import stored_cipher
+            cipher = stored_cipher()
+            if cipher is None:
+                raise TGVCError(f"Проект «{self.name}» зашифрован. Чтобы открыть его, включите "
+                                "шифрование в настройках и введите пароль TGVC.")
+        if key and cipher.fingerprint and key != cipher.fingerprint:
+            raise TGVCError("Проект зашифрован другим ключом (другой пароль TGVC).")
+        return cipher
+
+    @property
+    def plain(self) -> bool:
+        return self.cipher.plain
 
     def new_head(self, default_branch: str) -> dict:
         return {"format": FORMAT_VERSION, "project_id": self.project_id, "name": self.name,
@@ -149,6 +174,10 @@ class RemoteProject:
             config.write_json(p, idx)
         return idx
 
+    def files(self) -> dict[str, list]:
+        """Файлы, отправленные отдельными документами (проект без шифрования)."""
+        return (self.head or {}).get("files", {})
+
     def locations(self) -> dict[str, tuple[int, int, int]]:
         if self._loc is None:
             loc = {}
@@ -167,6 +196,13 @@ class RemoteProject:
         if not ids:
             return
         store_root = str(store.root) if store is not None else None
+        docs = self.files()
+        if docs:
+            for oid in [i for i in dict.fromkeys(ids) if i in docs]:
+                self._fetch_document(oid, *docs[oid], store, sink)
+            ids = [i for i in ids if i not in docs]
+            if not ids:
+                return
 
         def emit(batch: list[tuple[str, bytes]]):
             for (oid, _), raw in zip(batch, open_objects(self.cipher, batch, store_root)):
@@ -217,6 +253,31 @@ class RemoteProject:
                     data = self.remote.read_range(msg, start, end - start)
                     emit([(oid, data[off - start: off - start + ln]) for off, ln, oid in group])
                 group = [item] if item is not None else []
+
+    def _fetch_document(self, oid: str, msg: int, kind: str, store: ObjectStore | None,
+                        sink: Callable[[str, bytes], None]) -> None:
+        """Скачивает файл, отправленный обычным документом, и кладёт его объекты в хранилище."""
+        tmpdir = tempfile.mkdtemp(prefix="tgvc-")
+        tmp = os.path.join(tmpdir, "file")
+        try:
+            self.remote.download(msg, tmp, progress_factory("скачивание файла"))
+            if kind == "L":  # большой файл режется так же, как при сохранении версии
+                if store is None:
+                    raise TGVCError("Для большого файла нужно локальное хранилище.")
+                got = store.hash_files(Path(tmpdir), ["file"], True)[0][0]
+                if got != oid:
+                    raise TGVCError(f"Файл {oid[:12]} в «Избранном» изменён или повреждён.")
+                return
+            with open(tmp, "rb") as f:
+                raw = BLOB + f.read()
+            if store is not None:
+                store.put_raw(raw, oid)  # проверяет хеш
+            else:
+                if object_id(raw) != oid:
+                    raise TGVCError(f"Файл {oid[:12]} в «Избранном» изменён или повреждён.")
+                sink(oid, raw)
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
 
     def fetch_many(self, ids: list[str]) -> dict[str, bytes]:
         out: dict[str, bytes] = {}
@@ -326,16 +387,22 @@ def push(repo: Repo, remote: Remote, cipher: Cipher, branches: list[str] | None 
         return "Всё актуально, отправлять нечего."
 
     rloc = rp.locations()
+    rdocs = rp.files()
     meta: list[str] = []
     blobs: list[str] = []
+    docs: list[tuple[str, str, str]] = []  # без шифрования: (id, путь, "B" | "L") — обычные документы
     seen: set[str] = set()
 
-    def walk_file(oid):
-        if oid in rloc or oid in seen:
+    def walk_file(oid, path):
+        if oid in rloc or oid in rdocs or oid in seen:
             return
         seen.add(oid)
         t, payload = store.get(oid)
-        if t == LARGE:
+        if rp.plain and t == BLOB:
+            docs.append((oid, path, "B"))
+        elif rp.plain and t == LARGE and json.loads(payload)["size"] <= MAX_PACK_SIZE:
+            docs.append((oid, path, "L"))
+        elif t == LARGE:
             meta.append(oid)
             for c in json.loads(payload)["chunks"]:
                 if c not in rloc and c not in seen:
@@ -344,13 +411,13 @@ def push(repo: Repo, remote: Remote, cipher: Cipher, branches: list[str] | None 
         else:
             blobs.append(oid)
 
-    def walk_tree(tid):
+    def walk_tree(tid, prefix=""):
         if tid in rloc or tid in seen:
             return
         seen.add(tid)
         meta.append(tid)
-        for _name, kind, cid, _size in store.get_json(tid, TREE):
-            walk_tree(cid) if kind == "d" else walk_file(cid)
+        for name, kind, cid, _size in store.get_json(tid, TREE):
+            walk_tree(cid, prefix + name + "/") if kind == "d" else walk_file(cid, prefix + name)
 
     stack = list(updates.values())
     while stack:
@@ -364,10 +431,20 @@ def push(repo: Repo, remote: Remote, cipher: Cipher, branches: list[str] | None 
         stack.extend(c["parents"])
 
     new_packs = []
+    new_docs: dict[str, list] = {}
     objects = meta + blobs
-    log(f"Новых объектов: {len(objects)}")
+    log(f"Новых объектов: {len(objects) + len(docs)}")
     tmpdir = tempfile.mkdtemp(prefix="tgvc-")
     try:
+        for oid, path, kind in docs:  # файлы — обычными документами, их видно в «Избранном»
+            name = path.rsplit("/", 1)[-1]
+            tmp = os.path.join(tmpdir, "doc")
+            store.write_file(oid, Path(tmp))
+            caption = (f"📄 {path}\n{TAG} {TAG_FILE}\nproject: {repo.cfg['name']}\nid: {repo.cfg['project_id']}\n"
+                       f"path: {path}\nobject: {oid}")
+            msg = remote.send_file(tmp, name, caption, progress_factory(f"загрузка файла {name}"))
+            os.remove(tmp)
+            new_docs[oid] = [msg, kind]
         i = 0
         while i < len(objects):
             n = len(head["packs"]) + len(new_packs) + 1
@@ -389,6 +466,8 @@ def push(repo: Repo, remote: Remote, cipher: Cipher, branches: list[str] | None 
 
     head = dict(head)
     head["packs"] = head["packs"] + new_packs
+    if new_docs or rdocs:
+        head["files"] = {**rdocs, **new_docs}
     head["refs"] = {**head["refs"], **updates}
     head["version"] = head["version"] + 1
     head["updated"] = int(time.time())

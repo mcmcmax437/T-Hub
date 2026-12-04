@@ -4,40 +4,59 @@ import difflib
 from datetime import datetime
 
 from PySide6.QtGui import QColor, QFont, QSyntaxHighlighter, QTextCharFormat
-from PySide6.QtWidgets import QPlainTextEdit
+from PySide6.QtWidgets import QLineEdit, QPlainTextEdit
 
+from ..i18n import tr, tr_msg
 from ..merge import is_text
 
 APP_NAME = "TGVC"
 MAX_DIFF_BYTES = 3 * 1024 * 1024
 
 
+def add_reveal(edit: QLineEdit) -> QLineEdit:
+    """Скрывает ввод и добавляет «глазик», который показывает / скрывает введённое."""
+    from . import theme
+    from .painting import icon
+    edit.setEchoMode(QLineEdit.Password)
+    eye = edit.addAction(icon("eye", theme.MUTED, 16), QLineEdit.TrailingPosition)
+    eye.setToolTip(tr("Показать"))
+
+    def toggle():
+        hidden = edit.echoMode() == QLineEdit.Password
+        edit.setEchoMode(QLineEdit.Normal if hidden else QLineEdit.Password)
+        eye.setIcon(icon("eye_off" if hidden else "eye", theme.LINK if hidden else theme.MUTED, 16))
+        eye.setToolTip(tr("Скрыть") if hidden else tr("Показать"))
+
+    eye.triggered.connect(toggle)
+    return edit
+
+
 def friendly_error(e: Exception) -> str:
     name = type(e).__name__
     known = {
-        "PhoneNumberInvalidError": "Неверный номер телефона. Укажите его в формате +380XXXXXXXXX.",
-        "PhoneCodeInvalidError": "Неверный код подтверждения.",
-        "PhoneCodeExpiredError": "Срок действия кода истёк. Запросите новый.",
-        "PasswordHashInvalidError": "Неверный облачный пароль Telegram.",
-        "ApiIdInvalidError": "Неверные api_id / api_hash. Проверьте их на my.telegram.org.",
-        "PhoneNumberBannedError": "Этот номер заблокирован в Telegram.",
-        "AuthKeyUnregisteredError": "Сессия Telegram завершена. Войдите заново.",
-        "RemoteConflict": str(e),
-        "NotLoggedIn": str(e),
+        "PhoneNumberInvalidError": tr("Неверный номер телефона. Укажите его в формате +380XXXXXXXXX."),
+        "PhoneCodeInvalidError": tr("Неверный код подтверждения."),
+        "PhoneCodeExpiredError": tr("Срок действия кода истёк. Запросите новый."),
+        "PasswordHashInvalidError": tr("Неверный облачный пароль Telegram."),
+        "ApiIdInvalidError": tr("Неверные api_id / api_hash. Проверьте их на my.telegram.org."),
+        "PhoneNumberBannedError": tr("Этот номер заблокирован в Telegram."),
+        "AuthKeyUnregisteredError": tr("Сессия Telegram завершена. Войдите заново."),
+        "RemoteConflict": tr_msg(str(e)),
+        "NotLoggedIn": tr_msg(str(e)),
     }
     if name in known:
         return known[name]
     if name == "FloodWaitError":
-        return f"Telegram просит подождать {getattr(e, 'seconds', '?')} с перед повтором."
+        return tr("Telegram просит подождать {n} с перед повтором.", n=getattr(e, 'seconds', '?'))
     if isinstance(e, (ConnectionError, OSError)) and not getattr(e, "__module__", "").startswith("tgvc"):
-        return f"Нет соединения с Telegram: {e}"
-    return str(e) or name
+        return tr("Нет соединения с Telegram: {error}", error=e)
+    return tr_msg(str(e)) or name
 
 
 def human_size(n: int) -> str:
     for unit in ("Б", "КБ", "МБ", "ГБ"):
         if n < 1024 or unit == "ГБ":
-            return f"{n:.0f} {unit}" if unit == "Б" else f"{n:.1f} {unit}"
+            return f"{n:.0f} {tr(unit)}" if unit == "Б" else f"{n:.1f} {tr(unit)}"
         n /= 1024
     return str(n)
 
@@ -46,23 +65,23 @@ def human_time(ts: int) -> str:
     d = datetime.fromtimestamp(ts)
     now = datetime.now()
     if d.date() == now.date():
-        return "сегодня " + d.strftime("%H:%M")
+        return tr("сегодня {time}", time=d.strftime("%H:%M"))
     if (now.date() - d.date()).days == 1:
-        return "вчера " + d.strftime("%H:%M")
+        return tr("вчера {time}", time=d.strftime("%H:%M"))
     return d.strftime("%d.%m.%Y %H:%M")
 
 
 def make_diff(before: bytes | None, after: bytes | None, path: str) -> str:
     before, after = before or b"", after or b""
     if len(before) > MAX_DIFF_BYTES or len(after) > MAX_DIFF_BYTES:
-        return f"Файл слишком большой для просмотра ({human_size(max(len(before), len(after)))})."
+        return tr("Файл слишком большой для просмотра ({size}).", size=human_size(max(len(before), len(after))))
     if not (is_text(before) and is_text(after)):
-        return f"Бинарный файл: {human_size(len(before))} → {human_size(len(after))}"
+        return tr("Бинарный файл: {old} → {new}", old=human_size(len(before)), new=human_size(len(after)))
     lines = list(difflib.unified_diff(
         before.decode().splitlines(), after.decode().splitlines(),
-        f"было: {path}", f"стало: {path}", lineterm="", n=3))
+        path, path, lineterm="", n=3))
     if not lines:
-        return "Содержимое не изменилось."
+        return tr("Содержимое не изменилось.")
     return "\n".join(lines[2:]) if len(lines) > 2 else "\n".join(lines)
 
 
@@ -99,6 +118,6 @@ class DiffView(QPlainTextEdit):
         f.setPointSize(10)
         self.setFont(f)
         self._hl = _DiffHighlighter(self.document())
-        self.setPlaceholderText("Выберите файл, чтобы увидеть изменения")
+        self.setPlaceholderText(tr("Выберите файл, чтобы увидеть изменения"))
         from . import theme
         self.setStyleSheet(f"QPlainTextEdit {{ background: {theme.DIFF_BG}; border: 1px solid {theme.BORDER}; border-radius: 6px; }}")

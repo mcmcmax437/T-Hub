@@ -7,11 +7,12 @@ from pathlib import Path
 
 from PySide6.QtCore import QFile, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter, QPixmap
-from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFileDialog, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QMenu, QMessageBox, QPushButton, QScrollArea, QToolButton, QVBoxLayout,
                                QWidget)
 
 from .. import config, sync
+from ..i18n import plural, tr, tr_msg
 from ..repo import Repo
 from . import dialogs, theme
 from .cards import CardView
@@ -20,13 +21,13 @@ from .painting import icon, paint_folder
 from .versions import FileHistoryDialog, VersionsWindow, auto_push
 
 STATE_TEXT = {
-    "empty": ("версий пока нет", theme.MUTED),
-    "local": ("ещё не отправлен в Telegram", theme.YELLOW),
-    "synced": ("синхронизировано", theme.GREEN),
-    "ahead": ("есть неотправленные версии", theme.YELLOW),
-    "behind": ("в Telegram есть новые версии", theme.LINK),
-    "diverged": ("разошёлся с Telegram — синхронизируйте", theme.RED),
-    "detached": ("открыта старая версия", theme.YELLOW),
+    "empty": (tr("версий пока нет"), theme.MUTED),
+    "local": (tr("ещё не отправлен в Telegram"), theme.YELLOW),
+    "synced": (tr("синхронизировано"), theme.GREEN),
+    "ahead": (tr("есть неотправленные версии"), theme.YELLOW),
+    "behind": (tr("в Telegram есть новые версии"), theme.LINK),
+    "diverged": (tr("разошёлся с Telegram — синхронизируйте"), theme.RED),
+    "detached": (tr("открыта старая версия"), theme.YELLOW),
 }
 _VERSION_CACHE: dict = {}
 
@@ -63,18 +64,12 @@ def browse_snapshot(root: str) -> dict:
     }
 
 
-def _plural(n: int, one: str, few: str, many: str) -> str:
-    n10, n100 = n % 10, n % 100
-    w = one if n10 == 1 and n100 != 11 else few if 2 <= n10 <= 4 and not 12 <= n100 <= 14 else many
-    return f"{n} {w}"
-
-
 def files_word(n):
-    return _plural(n, "файл", "файла", "файлов")
+    return plural(n, "файл|файла|файлов")
 
 
 def folders_word(n):
-    return _plural(n, "папка", "папки", "папок")
+    return plural(n, "папка|папки|папок")
 
 
 class ProjectBrowser(QWidget):
@@ -95,7 +90,6 @@ class ProjectBrowser(QWidget):
         self._refreshing = False
         self.versions = VersionsWindow(worker, self)
         self.versions.changed.connect(self._done)
-        self.setAcceptDrops(True)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -119,17 +113,17 @@ class ProjectBrowser(QWidget):
 
         self.branch_box = QComboBox()
         self.branch_box.setMinimumWidth(130)
-        self.branch_box.setToolTip("Ветка проекта")
+        self.branch_box.setToolTip(tr("Ветка проекта"))
         self.branch_box.activated.connect(self._branch_selected)
         head.addWidget(self.branch_box)
-        self.btn_changes = self._tool("changes", "Изменения", lambda: self.open_versions(0))
-        self.btn_changes.setToolTip("Несохранённые изменения и сохранение версии")
+        self.btn_changes = self._tool("changes", tr("Изменения"), lambda: self.open_versions(0))
+        self.btn_changes.setToolTip(tr("Несохранённые изменения и сохранение версии"))
         head.addWidget(self.btn_changes)
         self.btn_history = self._tool("history", "", lambda: self.open_versions(1))
-        self.btn_history.setToolTip("История версий проекта")
+        self.btn_history.setToolTip(tr("История версий проекта"))
         head.addWidget(self.btn_history)
-        self.btn_sync = self._tool("sync", "Синхронизировать", lambda: self._remote_op("sync"))
-        self.btn_sync.setToolTip("Получить новые версии из Telegram и отправить свои")
+        self.btn_sync = self._tool("sync", tr("Синхронизировать"), lambda: self._remote_op("sync"))
+        self.btn_sync.setToolTip(tr("Получить новые версии из Telegram и отправить свои"))
         head.addWidget(self.btn_sync)
 
         self.view_grid = self._tool("grid", "", None, checkable=True)
@@ -145,7 +139,7 @@ class ProjectBrowser(QWidget):
         seg.addWidget(self.view_list)
         head.addLayout(seg)
 
-        self.btn_upload = QPushButton("  Загрузить")
+        self.btn_upload = QPushButton("  " + tr("Загрузить"))
         self.btn_upload.setIcon(icon("upload", theme.TEXT, 18))
         self.btn_upload.setIconSize(QSize(18, 18))
         self.btn_upload.clicked.connect(self.upload_files)
@@ -156,21 +150,43 @@ class ProjectBrowser(QWidget):
         more.setIcon(icon("more", theme.TEXT, 18))
         more.setPopupMode(QToolButton.InstantPopup)
         m = QMenu(self)
-        m.addAction("Загрузить папку…", self.upload_folder)
-        m.addAction("Новая папка…", self.new_folder)
-        m.addAction("Открыть в проводнике", lambda: os.startfile(str(Path(self.root) / self.cwd)))
+        m.addAction(tr("Загрузить папку…"), self.upload_folder)
+        m.addAction(tr("Новая папка…"), self.new_folder)
+        m.addAction(tr("Открыть в проводнике"), lambda: os.startfile(str(Path(self.root) / self.cwd)))
         m.addSeparator()
-        m.addAction("Получить из Telegram", lambda: self._remote_op("pull"))
-        m.addAction("Отправить в Telegram", lambda: self._remote_op("push"))
+        m.addAction(tr("Получить из Telegram"), lambda: self._remote_op("pull"))
+        m.addAction(tr("Отправить в Telegram"), lambda: self._remote_op("push"))
         m.addSeparator()
-        m.addAction("Новая ветка…", self._new_branch)
-        m.addAction("Слить ветку в текущую…", self._merge_branch)
-        m.addAction("Удалить ветку…", self._delete_branch)
+        m.addAction(tr("Новая ветка…"), self._new_branch)
+        m.addAction(tr("Слить ветку в текущую…"), self._merge_branch)
+        m.addAction(tr("Удалить ветку…"), self._delete_branch)
         m.addSeparator()
-        m.addAction("Убрать проект из списка", lambda: self.remove_requested.emit(self.root))
+        m.addAction(tr("Убрать проект из списка"), lambda: self.remove_requested.emit(self.root))
         more.setMenu(m)
         head.addWidget(more)
         lay.addLayout(head)
+
+        # ---- полоса «есть несохранённые изменения» (как в GitHub Desktop) ----------------
+        self.changes_bar = QFrame()
+        self.changes_bar.setObjectName("changesBar")
+        cb = QHBoxLayout(self.changes_bar)
+        cb.setContentsMargins(12, 8, 8, 8)
+        cb.setSpacing(10)
+        cb_icon = QLabel()
+        cb_icon.setPixmap(icon("changes", theme.YELLOW, 18).pixmap(18, 18))
+        cb.addWidget(cb_icon)
+        self.changes_text = QLabel()
+        self.changes_text.setTextFormat(Qt.RichText)
+        cb.addWidget(self.changes_text, 1)
+        review = QPushButton(tr("Просмотреть"))
+        review.clicked.connect(lambda: self.open_versions(0))
+        cb.addWidget(review)
+        self.btn_quick_save = QPushButton()
+        self.btn_quick_save.setObjectName("accent")
+        self.btn_quick_save.clicked.connect(self.quick_save)
+        cb.addWidget(self.btn_quick_save)
+        self.changes_bar.hide()
+        lay.addWidget(self.changes_bar)
 
         # ---- навигация ---------------------------------------------------------------
         nav = QHBoxLayout()
@@ -213,10 +229,19 @@ class ProjectBrowser(QWidget):
         self.scroll.setWidget(inner)
         lay.addWidget(self.scroll, 1)
 
+        # изменения в папке проекта: опрос каждые 3 с (в фоне — каждые 6 с) и сразу при возврате в окно.
+        # QFileSystemWatcher не используем: в Windows он держит папки открытыми, и их нельзя переименовать.
         self.timer = QTimer(self)
         self.timer.setInterval(3000)
         self.timer.timeout.connect(self._auto_refresh)
         self.timer.start()
+        self._fs_debounce = QTimer(self)
+        self._fs_debounce.setSingleShot(True)
+        self._fs_debounce.setInterval(600)
+        self._fs_debounce.timeout.connect(self._fs_refresh)
+        self._ticks = 0
+        self._alerted = None
+        QApplication.instance().applicationStateChanged.connect(self._app_state)
 
     def _tool(self, ic, text, fn, checkable=False) -> QToolButton:
         b = QToolButton()
@@ -241,10 +266,10 @@ class ProjectBrowser(QWidget):
         self._render_key = None
         self.folder_icon.setPixmap(folder_pixmap(color))
         self.title.setText(Path(root).name)
-        self.subtitle.setText("загрузка…")
+        self.subtitle.setText(tr("загрузка…"))
         self.folders.set_items([])
         self.files.set_items([])
-        self.refresh(label="Загрузка проекта…")
+        self.refresh(label=tr("Загрузка проекта…"))
 
     def refresh_view(self):
         """Перерисовать карточки (например, после смены настройки показа расширений)."""
@@ -270,8 +295,73 @@ class ProjectBrowser(QWidget):
         self.worker.submit(lambda: browse_snapshot(root), ok, err, label)
 
     def _auto_refresh(self):
-        if self.isVisible() and self.window().isActiveWindow() and self.worker.idle:
+        if not self.isVisible() or not self.worker.idle:
+            return
+        self._ticks += 1
+        if self.window().isActiveWindow() or self._ticks % 2 == 0:
             self.refresh()
+
+    def _app_state(self, state):
+        if state == Qt.ApplicationActive:  # вернулись в приложение — сразу проверить файлы
+            self._fs_debounce.start(150)
+
+    def _fs_refresh(self):
+        if self.worker.idle:
+            self.refresh()
+        else:
+            self._fs_debounce.start(1000)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._fs_debounce.start(100)
+
+    def _update_changes_bar(self, snap: dict):
+        changes = snap["changes"]
+        show = bool(changes) and not snap["merge_head"] and bool(snap["branch"])
+        self.changes_bar.setVisible(show)
+        if not show:
+            self._alerted = None
+            return
+        names = [p.rsplit("/", 1)[-1] for _, p in changes]
+        listed = ", ".join(names[:3]) + (tr(" и ещё {n}", n=len(names) - 3) if len(names) > 3 else "")
+        self.changes_text.setText(f"<b>{tr('Есть несохранённые изменения')}</b>  ·  {listed}")
+        self.btn_quick_save.setText(tr("Сохранить и отправить") if auto_push() else tr("Сохранить версию"))
+        key = tuple(map(tuple, changes))
+        if key != self._alerted:  # новые изменения, пока окно в фоне, — мигнуть на панели задач
+            self._alerted = key
+            if not self.window().isActiveWindow():
+                QApplication.alert(self.window(), 0)
+
+    def quick_save(self):
+        """Сохранить версию с описанием по списку файлов и (если включено) сразу отправить в Telegram."""
+        if not self.snap or not self.snap["changes"]:
+            return
+        names = [p.rsplit("/", 1)[-1] for _, p in self.snap["changes"]]
+        msg = tr("Изменено: {files}", files=", ".join(names[:5]) + (
+            tr(" и ещё {n}", n=len(names) - 5) if len(names) > 5 else ""))
+        root, push = self.root, auto_push()
+        self.btn_quick_save.setEnabled(False)
+
+        def fn():
+            repo = Repo(Path(root))
+            cid = repo.commit(msg)
+            if not cid:
+                return tr("Изменений нет.")
+            text = tr("Версия {id} сохранена.", id=cid[:10])
+            if push and repo.branch:
+                r, c = self.worker.remote_and_key()
+                text += " " + tr_msg(sync.push(repo, r, c, log=lambda *_: None))
+            return text
+
+        def done(text):
+            self.btn_quick_save.setEnabled(True)
+            self._done(text)
+
+        def fail(e):
+            self.btn_quick_save.setEnabled(True)
+            self._error(e)
+
+        self.worker.submit(fn, done, fail, tr("Отправка в Telegram…") if push else tr("Сохранение версии…"))
 
     def _apply(self, snap: dict):
         # подпись содержимого: перерисовываем карточки, только если что-то изменилось
@@ -282,12 +372,13 @@ class ProjectBrowser(QWidget):
         files = snap["files"]
         top_dirs = {p.split("/", 1)[0] for p in files if "/" in p}
         text, color = STATE_TEXT[snap["state"]]
-        self.subtitle.setText(f"{files_word(len(files))}  ·  {folders_word(len(top_dirs))}  ·  "
-                              f"<span style='color:{color}'>{text}</span>")
+        parts = [files_word(len(files))] + ([folders_word(len(top_dirs))] if top_dirs else [])
+        self.subtitle.setText("  ·  ".join(parts) + f"  ·  <span style='color:{color}'>{text}</span>")
         self.subtitle.setTextFormat(Qt.RichText)
         n = len(snap["changes"])
-        self.btn_changes.setText(f" Изменения ({n})" if n else " Изменения")
+        self.btn_changes.setText(" " + (tr("Изменения ({n})", n=n) if n else tr("Изменения")))
         self.btn_changes.setStyleSheet(f"QToolButton {{ border-color: {theme.YELLOW}; }}" if n else "")
+        self._update_changes_bar(snap)
 
         self.branch_box.blockSignals(True)
         self.branch_box.clear()
@@ -295,7 +386,7 @@ class ProjectBrowser(QWidget):
         if snap["branch"] and snap["branch"] not in local:
             local.append(snap["branch"])
         if not snap["branch"]:
-            self.branch_box.addItem(f"версия {snap['head'][:8]}", ("commit", snap["head"]))
+            self.branch_box.addItem(tr("версия {id}", id=snap['head'][:8]), ("commit", snap["head"]))
         for b in local:
             self.branch_box.addItem(icon("branch", theme.MUTED, 16), b, ("local", b))
         for b in sorted(snap["refs"]["remote"]):
@@ -371,7 +462,7 @@ class ProjectBrowser(QWidget):
         self.folders.set_items(folder_items)
         self.files.set_items(file_items)
         if self.filter and not file_items:
-            self.empty.setText(f"Ничего не найдено по запросу «{self.filter}»")
+            self.empty.setText(tr("Ничего не найдено по запросу «{query}»", query=self.filter))
             self.empty.show()
         else:
             self.empty.hide()
@@ -384,7 +475,7 @@ class ProjectBrowser(QWidget):
                 w.deleteLater()
         parts = [("", self.snap["name"] if self.snap else "")]
         if self.filter:
-            parts.append((None, "Результаты поиска"))
+            parts.append((None, tr("Результаты поиска")))
         else:
             acc = []
             for part in self.cwd.split("/") if self.cwd else []:
@@ -445,16 +536,16 @@ class ProjectBrowser(QWidget):
         path = Path(self.root) / it["rel"]
         m = QMenu(self)
         if it["kind"] == "folder":
-            m.addAction("Открыть", lambda: self.navigate(it["rel"]))
-            m.addAction("Показать в проводнике", lambda: os.startfile(str(path)))
+            m.addAction(tr("Открыть"), lambda: self.navigate(it["rel"]))
+            m.addAction(tr("Показать в проводнике"), lambda: os.startfile(str(path)))
         else:
-            m.addAction("Открыть", lambda: os.startfile(str(path)))
-            m.addAction("Показать в проводнике",
+            m.addAction(tr("Открыть"), lambda: os.startfile(str(path)))
+            m.addAction(tr("Показать в проводнике"),
                         lambda: subprocess.Popen(["explorer", "/select,", str(path)]))
-            m.addAction("Версии файла…", lambda: self._file_history(it["rel"]))
+            m.addAction(tr("Версии файла…"), lambda: self._file_history(it["rel"]))
         m.addSeparator()
-        m.addAction("Переименовать…", lambda: self._rename(it))
-        m.addAction("Удалить", lambda: self._delete(it))
+        m.addAction(tr("Переименовать…"), lambda: self._rename(it))
+        m.addAction(tr("Удалить"), lambda: self._delete(it))
         m.exec(gpos)
 
     def _file_history(self, rel: str):
@@ -464,54 +555,51 @@ class ProjectBrowser(QWidget):
 
     def _rename(self, it):
         old = Path(self.root) / it["rel"]
-        name, ok = dialogs.get_text(self, "Переименовать", "Новое имя:", text=old.name)
+        name, ok = dialogs.get_text(self, tr("Переименовать"), tr("Новое имя:"), text=old.name)
         if ok and name.strip() and name.strip() != old.name:
             new = old.with_name(name.strip())
             if new.exists():
-                dialogs.warning(self, "Переименовать", "Файл или папка с таким именем уже есть.")
+                dialogs.warning(self, tr("Переименовать"), tr("Файл или папка с таким именем уже есть."))
                 return
             old.rename(new)
             self.refresh()
 
     def _delete(self, it):
         path = Path(self.root) / it["rel"]
-        what = "папку" if it["kind"] == "folder" else "файл"
-        r = dialogs.question(self, "Удалить", f"Переместить {what} «{path.name}» в корзину?\n\n"
-                                 "Сохранённые версии останутся в истории проекта.")
+        text = (tr("Переместить папку «{name}» в корзину?", name=path.name) if it["kind"] == "folder"
+                else tr("Переместить файл «{name}» в корзину?", name=path.name))
+        r = dialogs.question(self, tr("Удалить"), text + "\n\n" + tr("Сохранённые версии останутся в истории проекта."))
         if r == QMessageBox.Yes:
             if not QFile.moveToTrash(str(path)):
-                dialogs.warning(self, "Удалить", "Не удалось переместить в корзину.")
+                dialogs.warning(self, tr("Удалить"), tr("Не удалось переместить в корзину."))
             self.refresh()
 
     def new_folder(self):
-        name, ok = dialogs.get_text(self, "Новая папка", "Имя папки:")
+        name, ok = dialogs.get_text(self, tr("Новая папка"), tr("Имя папки:"))
         if ok and name.strip():
             (Path(self.root) / self.cwd / name.strip()).mkdir(parents=True, exist_ok=True)
-            dialogs.information(self, "Новая папка",
-                                    "Папка создана. Пустые папки не хранятся в версиях — "
-                                    "загрузите в неё файлы.")
+            dialogs.information(self, tr("Новая папка"),
+                                tr("Папка создана. Пустые папки не хранятся в версиях — загрузите в неё файлы."))
             self.navigate((self.cwd + "/" if self.cwd else "") + name.strip())
 
     # ---- загрузка файлов --------------------------------------------------------------------
 
-    def dragEnterEvent(self, e):
-        if self.root and e.mimeData().hasUrls():
-            e.acceptProposedAction()
+    # перетаскивание файлов в окно обрабатывает MainWindow (DropFilter) и вызывает upload()
 
-    def dropEvent(self, e):
-        paths = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
-        if paths:
-            self.upload(paths)
+    def drop_target(self) -> str:
+        """Куда попадут перетащенные файлы: «Проект / папка»."""
+        name = self.snap["name"] if self.snap else Path(self.root).name
+        return " / ".join([name] + (self.cwd.split("/") if self.cwd else []))
 
     def upload_files(self):
         if not self.root:
             return
-        paths, _ = QFileDialog.getOpenFileNames(self, "Выберите файлы для загрузки")
+        paths, _ = QFileDialog.getOpenFileNames(self, tr("Выберите файлы для загрузки"))
         if paths:
             self.upload(paths)
 
     def upload_folder(self):
-        d = QFileDialog.getExistingDirectory(self, "Выберите папку для загрузки")
+        d = QFileDialog.getExistingDirectory(self, tr("Выберите папку для загрузки"))
         if d:
             self.upload([d])
 
@@ -519,13 +607,13 @@ class ProjectBrowser(QWidget):
         dest = Path(self.root) / self.cwd
         root_res = Path(self.root).resolve()
         if any(Path(p).resolve() == root_res or root_res in Path(p).resolve().parents for p in paths):
-            dialogs.warning(self, "Загрузка", "Эти файлы уже находятся в папке проекта.")
+            dialogs.warning(self, tr("Загрузка"), tr("Эти файлы уже находятся в папке проекта."))
             return
         exists = [Path(p).name for p in paths if (dest / Path(p).name).exists()]
         if exists:
-            r = dialogs.question(self, "Файлы уже есть",
-                                     "Заменить новыми версиями?\n\n" + "\n".join("• " + n for n in exists[:15])
-                                     + "\n\nПрежние версии останутся в истории.")
+            r = dialogs.question(self, tr("Файлы уже есть"),
+                                 tr("Заменить новыми версиями?") + "\n\n" + "\n".join("• " + n for n in exists[:15])
+                                 + "\n\n" + tr("Прежние версии останутся в истории."))
             if r != QMessageBox.Yes:
                 return
         root, push = self.root, auto_push()
@@ -540,15 +628,15 @@ class ProjectBrowser(QWidget):
                 else:
                     shutil.copy2(src, dest / src.name)
             repo = Repo(Path(root))
-            label = ", ".join(names[:3]) + (f" и ещё {len(names) - 3}" if len(names) > 3 else "")
-            cid = repo.commit(f"Загружено: {label}")
+            label = ", ".join(names[:3]) + (tr(" и ещё {n}", n=len(names) - 3) if len(names) > 3 else "")
+            cid = repo.commit(tr("Загружено: {files}", files=label))
             if cid and push and repo.branch:
                 r, c = self.worker.remote_and_key()
                 sync.push(repo, r, c, log=lambda *_: None)
-                return f"Загружено и отправлено в Telegram: {label}"
-            return f"Загружено: {label}" if cid else "Файлы не изменились"
+                return tr("Загружено и отправлено в Telegram: {files}", files=label)
+            return tr("Загружено: {files}", files=label) if cid else tr("Файлы не изменились")
 
-        self.worker.submit(fn, self._done, self._error, "Загрузка файлов…")
+        self.worker.submit(fn, self._done, self._error, tr("Загрузка файлов…"))
 
     # ---- версии, ветки, синхронизация ------------------------------------------------------
 
@@ -563,21 +651,22 @@ class ProjectBrowser(QWidget):
 
     def _done(self, text: str):
         if text:
-            self.message.emit(text)
+            self.message.emit(tr_msg(text))
         self.refresh()
 
     def _error(self, e):
-        dialogs.warning(self, "Ошибка", friendly_error(e))
+        dialogs.warning(self, tr("Ошибка"), friendly_error(e))
         self.refresh()
 
     def _report_merge(self, res):
         msg, conflicts = res
         if conflicts:
             dialogs.warning(
-                self, "Конфликты",
-                "Одни и те же места изменены в обеих версиях:\n\n" + "\n".join("• " + c for c in conflicts[:30])
-                + "\n\nОткройте эти файлы, оставьте нужный вариант между маркерами "
-                  "<<<<<<< ======= >>>>>>> и сохраните версию.")
+                self, tr("Конфликты"),
+                tr("Одни и те же места изменены в обеих версиях:") + "\n\n"
+                + "\n".join("• " + c for c in conflicts[:30]) + "\n\n"
+                + tr("Откройте эти файлы, оставьте нужный вариант между маркерами "
+                     "<<<<<<< ======= >>>>>>> и сохраните версию."))
             self.open_versions(0)
         self._done(msg)
 
@@ -591,27 +680,28 @@ class ProjectBrowser(QWidget):
             r, c = self.worker.remote_and_key()
             quiet = lambda *_: None
             if op == "push":
-                return sync.push(repo, r, c, log=quiet), []
+                return tr_msg(sync.push(repo, r, c, log=quiet)), []
             res = ("", [])
             if repo.cfg.get("head_msg"):
                 res = sync.pull(repo, r, c, log=quiet)
+                res = (tr_msg(res[0]), res[1])
                 if res[1] or op == "pull":
                     return res
             repo = Repo(Path(root))
             if repo.head() and repo.branch:
-                return (res[0] + " " if res[0] else "") + sync.push(repo, r, c, log=quiet), []
+                return (res[0] + " " if res[0] else "") + tr_msg(sync.push(repo, r, c, log=quiet)), []
             return res
 
-        labels = {"push": "Отправка в Telegram…", "pull": "Получение из Telegram…",
-                  "sync": "Синхронизация с Telegram…"}
+        labels = {"push": tr("Отправка в Telegram…"), "pull": tr("Получение из Telegram…"),
+                  "sync": tr("Синхронизация с Telegram…")}
         self.worker.submit(fn, self._report_merge, self._error, labels[op])
 
     def _checkout(self, target: str):
         force = False
         if self.snap and self.snap["changes"]:
-            r = dialogs.question(self, "Несохранённые изменения",
-                                     "Есть несохранённые изменения. Отбросить их и переключиться?\n\n"
-                                     "Чтобы не потерять их, нажмите «Нет» и сначала сохраните версию.",
+            r = dialogs.question(self, tr("Несохранённые изменения"),
+                                 tr("Есть несохранённые изменения. Отбросить их и переключиться?") + "\n\n"
+                                 + tr("Чтобы не потерять их, нажмите «Отмена» и сначала сохраните версию."),
                                      QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
             if r != QMessageBox.Yes:
                 self.refresh()
@@ -619,7 +709,7 @@ class ProjectBrowser(QWidget):
             force = True
         root = self.root
         self.worker.submit(lambda: Repo(Path(root)).checkout(target, force=force), self._done, self._error,
-                           "Переключение…")
+                           tr("Переключение…"))
 
     def _branch_selected(self, index: int):
         kind, name = self.branch_box.itemData(index)
@@ -628,11 +718,11 @@ class ProjectBrowser(QWidget):
         self._checkout(name)
 
     def _new_branch(self):
-        name, ok = dialogs.get_text(self, "Новая ветка", "Имя новой ветки (от текущего состояния):")
+        name, ok = dialogs.get_text(self, tr("Новая ветка"), tr("Имя новой ветки (от текущего состояния):"))
         if ok and name.strip():
             root, name = self.root, name.strip()
             self.worker.submit(lambda: Repo(Path(root)).checkout(name, create=True), self._done, self._error,
-                               "Создание ветки…")
+                               tr("Создание ветки…"))
 
     def _merge_branch(self):
         if not self.snap:
@@ -640,9 +730,9 @@ class ProjectBrowser(QWidget):
         cur = self.snap["branch"]
         names = [n for n in sorted(set(self.snap["refs"]["heads"]) | set(self.snap["refs"]["remote"])) if n != cur]
         if not names:
-            dialogs.information(self, "Слияние", "Других веток нет.")
+            dialogs.information(self, tr("Слияние"), tr("Других веток нет."))
             return
-        name, ok = dialogs.get_item(self, "Слияние", f"Слить в «{cur}» ветку:", names, 0, False)
+        name, ok = dialogs.get_item(self, tr("Слияние"), tr("Слить в «{branch}» ветку:", branch=cur), names, 0, False)
         if ok:
             root = self.root
 
@@ -650,17 +740,17 @@ class ProjectBrowser(QWidget):
                 repo = Repo(Path(root))
                 return repo.merge(repo.resolve(name), name)
 
-            self.worker.submit(fn, self._report_merge, self._error, "Слияние…")
+            self.worker.submit(fn, self._report_merge, self._error, tr("Слияние…"))
 
     def _delete_branch(self):
         if not self.snap:
             return
         names = [n for n in sorted(self.snap["refs"]["heads"]) if n != self.snap["branch"]]
         if not names:
-            dialogs.information(self, "Удаление ветки", "Нет веток для удаления (текущую удалить нельзя).")
+            dialogs.information(self, tr("Удаление ветки"), tr("Нет веток для удаления (текущую удалить нельзя)."))
             return
-        name, ok = dialogs.get_item(self, "Удаление ветки", "Удалить локальную ветку:", names, 0, False)
+        name, ok = dialogs.get_item(self, tr("Удаление ветки"), tr("Удалить локальную ветку:"), names, 0, False)
         if ok:
             root = self.root
-            self.worker.submit(lambda: (Repo(Path(root)).delete_branch(name), f"Ветка {name} удалена")[1],
+            self.worker.submit(lambda: (Repo(Path(root)).delete_branch(name), tr("Ветка {name} удалена", name=name))[1],
                                self._done, self._error)

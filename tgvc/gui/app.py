@@ -4,12 +4,13 @@ import os
 import shutil
 import sys
 
-from PySide6.QtCore import QProcess, QSettings
+from PySide6.QtCore import QLibraryInfo, QLocale, QProcess, QSettings, QTimer, QTranslator
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
-from .. import config
-from ..keys import has_local_key
+from .. import config, i18n
+from ..i18n import tr
+from ..keys import encryption_on, has_local_key
 from ..remote import is_local_backend
 from . import dialogs, theme
 from .common import APP_NAME, friendly_error
@@ -19,7 +20,7 @@ from .worker import Worker
 
 
 def _needs_login() -> bool:
-    if not has_local_key():
+    if not has_local_key() and encryption_on():  # без шифрования ключ не нужен
         return True
     if is_local_backend():
         return False
@@ -68,10 +69,21 @@ def wipe_app_data() -> None:
     QSettings("TGVC", "TGVC").clear()
 
 
+def _install_qt_translation(app) -> None:
+    """Стандартные тексты Qt (контекстное меню полей ввода и т. п.) на языке приложения."""
+    QLocale.setDefault(QLocale(i18n.current))
+    if i18n.current == "en":
+        return
+    tr_ = QTranslator(app)
+    if tr_.load(f"qtbase_{i18n.current}", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
+        app.installTranslator(tr_)
+
+
 def main() -> int:
     _prepare_process()
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    _install_qt_translation(app)
     theme.apply(app)
     icon_path = os.path.join(os.path.dirname(__file__), "icon.png")
     if os.path.exists(icon_path):
@@ -83,6 +95,8 @@ def main() -> int:
     def login() -> bool:
         dlg = LoginDialog(worker, win if win.isVisible() else None)
         if dlg.exec() != QDialog.Accepted:
+            if dlg.wants_restart:  # сменили язык в окне входа
+                restart(app, win)
             return False
         if dlg.account:
             win.set_account(dlg.account["name"], True, dlg.account.get("username"))
@@ -116,8 +130,8 @@ def main() -> int:
             if not login():
                 app.quit()
 
-        worker.submit(fn, done, lambda e: (dialogs.warning(win, "Ошибка", friendly_error(e)), done()),
-                      "Выход…")
+        worker.submit(fn, done, lambda e: (dialogs.warning(win, tr("Ошибка"), friendly_error(e)), done()),
+                      tr("Выход…"))
 
     def reset():
         def fn():
@@ -134,7 +148,7 @@ def main() -> int:
             wipe_app_data()
             restart(app, win)
 
-        worker.submit(fn, done, lambda e: done(), "Сброс данных…")
+        worker.submit(fn, done, lambda e: done(), tr("Сброс данных…"))
 
     win.logout_requested.connect(logout)
     win.reset_requested.connect(reset)
@@ -147,6 +161,8 @@ def main() -> int:
     else:
         win.show()
         check_session()
+        from .encryption import ask_once  # входили раньше, чем появился выбор, — спросить один раз
+        QTimer.singleShot(400, lambda: ask_once(win, worker))
     return app.exec()
 
 

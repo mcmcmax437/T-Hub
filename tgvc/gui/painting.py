@@ -315,7 +315,9 @@ def icon(name: str, color: str | None = None, size: int = 18) -> QIcon:
         path.cubicTo(QPointF(s * 0.35, s * 0.76), QPointF(s * 0.2, s * 0.6), QPointF(s * 0.2, s * 0.25))
         path.closeSubpath()
         p.drawPath(path)
-    elif name == "eye":
+    elif name in ("eye", "eye_off"):
+        if name == "eye_off":
+            line(0.16, 0.84, 0.84, 0.16)
         path = QPainterPath(QPointF(s * 0.12, s * 0.5))
         path.quadTo(QPointF(s * 0.5, s * 0.12), QPointF(s * 0.88, s * 0.5))
         path.quadTo(QPointF(s * 0.5, s * 0.88), QPointF(s * 0.12, s * 0.5))
@@ -344,6 +346,13 @@ def icon(name: str, color: str | None = None, size: int = 18) -> QIcon:
         line(0.5, 0.46, 0.5, 0.7)
         p.setBrush(QColor(color))
         p.drawEllipse(QPointF(s * 0.5, s * 0.33), s * 0.02, s * 0.02)
+    elif name == "globe":
+        c = QPointF(s / 2, s / 2)
+        p.drawEllipse(c, s * 0.36, s * 0.36)
+        p.drawEllipse(c, s * 0.15, s * 0.36)
+        line(0.14, 0.5, 0.86, 0.5)
+        line(0.2, 0.32, 0.8, 0.32)
+        line(0.2, 0.68, 0.8, 0.68)
     elif name == "book":
         path = QPainterPath(QPointF(s * 0.5, s * 0.3))
         path.cubicTo(QPointF(s * 0.38, s * 0.22), QPointF(s * 0.24, s * 0.22), QPointF(s * 0.14, s * 0.26))

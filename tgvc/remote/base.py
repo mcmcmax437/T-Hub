@@ -16,6 +16,7 @@ TAG = "#tgvc"
 TAG_KEY = "#tgvc_key"
 TAG_HEAD = "#tgvc_head"
 TAG_PACK = "#tgvc_pack"
+TAG_FILE = "#tgvc_file"  # файл проекта без шифрования (обычный документ)
 
 
 @dataclass

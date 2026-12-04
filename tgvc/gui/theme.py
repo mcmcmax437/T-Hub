@@ -46,7 +46,16 @@ _use(DARK)
 FOLDER_COLORS = ["#5b9bd5", "#9a9ca3", "#4fae9b", "#d2a24c", "#6dbb6a", "#d16969", "#a993c4"]
 DEFAULT_FOLDER_COLORS = FOLDER_COLORS[:4]
 
+def _shade(color: str, factor: int) -> str:
+    """Темнее (factor > 100) или светлее (< 100) — для состояния «нажато»."""
+    c = QColor(color)
+    return (c.darker(factor) if factor >= 100 else c.lighter(200 - factor)).name()
+
+
 def build_qss() -> str:
+    pressed = _shade(SELECTED, 112 if current == "light" else 88)
+    accent_pressed = _shade(ACCENT, 125)
+    danger_pressed = _shade(DANGER, 125)
     return f"""
 QWidget {{ color: {TEXT}; font-size: 10pt; }}
 QMainWindow, QDialog, #page {{ background: {BG}; }}
@@ -57,6 +66,7 @@ QToolTip {{ background: {CARD}; color: {TEXT}; border: 1px solid {BORDER_STRONG}
 #navButton {{ text-align: left; padding: 9px 14px; border-radius: 6px; border: none;
               background: transparent; font-size: 10.5pt; color: {NAV_TEXT}; }}
 #navButton:hover {{ background: {NAV_HOVER}; }}
+#navButton:pressed {{ background: {pressed}; padding-top: 10px; padding-bottom: 8px; }}
 #navButton:checked {{ background: {SELECTED}; color: {STRONG}; font-weight: 600; }}
 #separator {{ background: {BORDER}; max-height: 1px; min-height: 1px; }}
 #muted {{ color: {MUTED}; background: transparent; }}
@@ -68,6 +78,8 @@ QToolTip {{ background: {CARD}; color: {TEXT}; border: 1px solid {BORDER_STRONG}
 #banner {{ background: rgba(215,165,66,0.12); border: 1px solid rgba(215,165,66,0.35);
            border-radius: 6px; padding: 8px 10px; }}
 
+#changesBar {{ background: rgba(215,165,66,0.10); border: 1px solid rgba(215,165,66,0.45); border-radius: 8px; }}
+#changesBar QLabel {{ background: transparent; }}
 #settingsCard {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: 10px; }}
 #settingsCard QLabel {{ background: transparent; }}
 #iconTile {{ background: {HOVER}; border: 1px solid {BORDER}; border-radius: 19px; }}
@@ -78,13 +90,16 @@ QToolTip {{ background: {CARD}; color: {TEXT}; border: 1px solid {BORDER_STRONG}
 QPushButton#segmentButton {{ background: transparent; border: 1px solid transparent; border-radius: 6px;
                              padding: 6px 16px; color: {MUTED}; }}
 QPushButton#segmentButton:hover {{ color: {TEXT}; }}
+QPushButton#segmentButton:pressed {{ background: {pressed}; }}
 QPushButton#segmentButton:checked {{ background: {CARD_HOVER}; border-color: {ACCENT}; color: {STRONG}; font-weight: 600; }}
 QPushButton#listLink {{ background: transparent; border: none; text-align: left; padding: 10px 0px; }}
 QPushButton#listLink:hover {{ color: {LINK}; }}
+QPushButton#listLink:pressed {{ color: {ACCENT}; padding: 11px 0px 9px 2px; }}
 QPushButton#dangerLink {{ background: transparent; border: none; color: {RED}; padding: 2px 0px; }}
 QPushButton#dangerLink:hover {{ text-decoration: underline; }}
 QPushButton#dangerOutline {{ background: transparent; border: 1px solid {BORDER_STRONG}; color: {RED}; }}
 QPushButton#dangerOutline:hover {{ border-color: {RED}; }}
+QPushButton#dangerOutline:pressed {{ background: rgba(224,96,96,0.14); border-color: {RED}; }}
 
 #brandPanel {{ background: {SIDEBAR}; border-right: 1px solid {BORDER}; }}
 #brandPanel QLabel {{ background: transparent; }}
@@ -93,17 +108,20 @@ QPushButton#dangerOutline:hover {{ border-color: {RED}; }}
 QPushButton {{ background: {CARD}; border: 1px solid {BORDER_STRONG}; border-radius: 6px;
                padding: 7px 14px; }}
 QPushButton:hover {{ background: {CARD_HOVER}; border-color: {BORDER_HOVER}; }}
-QPushButton:pressed {{ background: {SELECTED}; }}
+QPushButton:pressed {{ background: {pressed}; border-color: {BORDER_HOVER}; padding: 8px 14px 6px 14px; }}
 QPushButton:focus {{ border-color: {ACCENT}; }}
 QPushButton:disabled {{ color: {DISABLED}; border-color: {BORDER}; }}
 QPushButton#accent {{ background: {ACCENT}; border: 1px solid {ACCENT}; color: white; font-weight: 600; }}
 QPushButton#accent:hover {{ background: {ACCENT_HOVER}; border-color: {ACCENT_HOVER}; }}
+QPushButton#accent:pressed {{ background: {accent_pressed}; border-color: {accent_pressed}; }}
 QPushButton#accent:disabled {{ background: {ACCENT_OFF_BG}; border-color: {ACCENT_OFF_BG}; color: {ACCENT_OFF_FG}; }}
 QPushButton#danger {{ background: {DANGER}; border: 1px solid {DANGER}; color: white; font-weight: 600; }}
 QPushButton#danger:hover {{ background: {DANGER_HOVER}; border-color: {DANGER_HOVER}; }}
+QPushButton#danger:pressed {{ background: {danger_pressed}; border-color: {danger_pressed}; }}
 QPushButton#big {{ padding: 10px 16px; font-size: 10.5pt; }}
 QPushButton#flat, QToolButton#flat {{ background: transparent; border: none; padding: 6px 8px; }}
 QPushButton#flat:hover, QToolButton#flat:hover {{ background: {HOVER}; border-radius: 6px; }}
+QPushButton#flat:pressed, QToolButton#flat:pressed {{ background: {pressed}; border-radius: 6px; }}
 QPushButton#link {{ background: transparent; border: none; color: {LINK}; padding: 2px; text-align: left; }}
 QPushButton#link:hover {{ text-decoration: underline; }}
 QPushButton#subtleLink {{ background: transparent; border: none; color: {MUTED}; padding: 2px; font-size: 8.5pt; }}
@@ -111,6 +129,7 @@ QPushButton#subtleLink:hover {{ color: {TEXT}; text-decoration: underline; }}
 
 QToolButton {{ background: {CARD}; border: 1px solid {BORDER_STRONG}; border-radius: 6px; padding: 6px 8px; }}
 QToolButton:hover {{ background: {CARD_HOVER}; }}
+QToolButton:pressed {{ background: {pressed}; border-color: {BORDER_HOVER}; padding: 7px 8px 5px 8px; }}
 QToolButton:checked {{ background: {SELECTED}; border-color: {BORDER_HOVER}; }}
 QToolButton::menu-indicator {{ image: none; width: 0px; }}
 
@@ -256,6 +275,9 @@ def apply(app: QApplication, choice: str | None = None) -> None:
     if not hasattr(app, "_tgvc_window_filter"):
         app._tgvc_window_filter = _WindowFilter(app)
         app.installEventFilter(app._tgvc_window_filter)
+        from .effects import PressEffects  # волна при нажатии на любую кнопку
+        app._tgvc_press = PressEffects(app)
+        app.installEventFilter(app._tgvc_press)
 
 
 # палитра выбирается уже при импорте: модули окон берут цвета из theme на этапе импорта

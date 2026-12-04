@@ -27,12 +27,20 @@ if (Test-Path (Join-Path $root "tgvc\_embedded_api.py")) { $hidden += @("--hidde
     --name TGVC `
     --icon (Join-Path $root "packaging\icon.ico") `
     --add-data "$(Join-Path $root 'tgvc\gui\icon.png');tgvc\gui" `
-    --distpath (Join-Path $root "dist") `
+    --distpath (Join-Path $root "build\dist-new") `
     --workpath (Join-Path $root "build") `
     --specpath (Join-Path $root "build") `
     --exclude-module tkinter `
     (Join-Path $root "packaging\tgvc_gui.py")
 if ($LASTEXITCODE -ne 0) { throw "Сборка не удалась (код $LASTEXITCODE)" }
+
+# Переносим сборку в dist\TGVC зеркалированием: сама папка не удаляется, поэтому сборка не падает,
+# если dist\TGVC открыта в Проводнике (Windows не даёт удалить открытую папку, но даёт менять её содержимое).
+$dest = Join-Path $root "dist\TGVC"
+New-Item -ItemType Directory -Force $dest | Out-Null
+robocopy (Join-Path $root "build\dist-new\TGVC") $dest /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+if ($LASTEXITCODE -ge 8) { throw "Не удалось скопировать сборку в dist\TGVC (robocopy код $LASTEXITCODE)" }
+$global:LASTEXITCODE = 0
 
 Write-Host ""
 Write-Host "Готово: $(Join-Path $root 'dist\TGVC\TGVC.exe')"

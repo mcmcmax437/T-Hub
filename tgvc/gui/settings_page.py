@@ -4,22 +4,23 @@ import os
 import shutil
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QEasingCurve, QRectF, QSize, Qt, QUrl, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QPainter
 from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QComboBox, QFileDialog, QFrame, QGridLayout,
                                QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
-from .. import __version__, config
+from .. import __version__, config, i18n
+from ..i18n import plural, tr
 from . import dialogs, theme
 from .common import APP_NAME, human_size
 from .painting import icon
 
 REPO_URL = "https://github.com/mcmcmax437/T-Hub"
-LINKS = (("book", "Документация", REPO_URL + "#readme"),
+LINKS = (("book", tr("Документация"), REPO_URL + "#readme"),
          ("github", "GitHub", REPO_URL),
-         ("warn", "Сообщить о проблеме", REPO_URL + "/issues/new"))
+         ("warn", tr("Сообщить о проблеме"), REPO_URL + "/issues/new"))
 
-SORTS = (("recent", "Недавно открытые"), ("name", "По названию"), ("modified", "По дате изменения"))
+SORTS = (("recent", tr("Недавно открытые")), ("name", tr("По названию")), ("modified", tr("По дате изменения")))
 
 
 def default_projects_dir() -> str:
@@ -60,6 +61,30 @@ class Switch(QAbstractButton):
         self.setChecked(checked)
         self.setCursor(Qt.PointingHandCursor)
         self.setFixedSize(42, 24)
+        self.setProperty("noRipple", True)
+        self._pos = 1.0 if checked else 0.0  # 0 — выкл, 1 — вкл; анимируется при переключении
+        self._press = 0.0                    # «сплющивание» ручки, пока кнопка зажата
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(220)
+        self._anim.setEasingCurve(QEasingCurve.OutBack)
+        self._anim.valueChanged.connect(self._set_pos)
+        self.toggled.connect(self._animate)
+        self.pressed.connect(lambda: self._set_press(1.0))
+        self.released.connect(lambda: self._set_press(0.0))
+
+    def _set_pos(self, v):
+        self._pos = float(v)
+        self.update()
+
+    def _set_press(self, v):
+        self._press = v
+        self.update()
+
+    def _animate(self, on: bool):
+        self._anim.stop()
+        self._anim.setStartValue(self._pos)
+        self._anim.setEndValue(1.0 if on else 0.0)
+        self._anim.start()
 
     def sizeHint(self):
         return QSize(42, 24)
@@ -67,15 +92,24 @@ class Switch(QAbstractButton):
     def paintEvent(self, _e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        on = self.isChecked()
-        p.setPen(Qt.NoPen if on else QColor(theme.BORDER_HOVER))
-        p.setBrush(QColor(theme.ACCENT if on else theme.INPUT))
+        t = max(0.0, min(1.0, self._pos))
+        off, on_c = QColor(theme.INPUT), QColor(theme.ACCENT)
+        track = QColor(int(off.red() + (on_c.red() - off.red()) * t), int(off.green() + (on_c.green() - off.green()) * t),
+                       int(off.blue() + (on_c.blue() - off.blue()) * t))
+        border = QColor(theme.BORDER_HOVER)
+        border.setAlphaF(1 - t)
+        p.setPen(border)
+        p.setBrush(track)
         p.drawRoundedRect(QRectF(0.5, 0.5, self.width() - 1, self.height() - 1), 12, 12)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#ffffff" if on else theme.MUTED))
+        knob_off, knob_on = QColor(theme.MUTED), QColor("#ffffff")
+        p.setBrush(QColor(int(knob_off.red() + (knob_on.red() - knob_off.red()) * t),
+                          int(knob_off.green() + (knob_on.green() - knob_off.green()) * t),
+                          int(knob_off.blue() + (knob_on.blue() - knob_off.blue()) * t)))
         d = self.height() - 8
-        x = self.width() - d - 4 if on else 4
-        p.drawEllipse(QRectF(x, 4, d, d))
+        w = d + 6 * self._press                       # зажатая ручка вытягивается
+        x = 4 + (self.width() - w - 8) * self._pos
+        p.drawRoundedRect(QRectF(x, 4, w, d), d / 2, d / 2)
         p.end()
 
 
@@ -160,7 +194,7 @@ class SettingsPage(QWidget):
         ic = QLabel()
         ic.setPixmap(icon("gear", theme.TEXT, 22).pixmap(22, 22))
         head.addWidget(ic)
-        head.addWidget(_label("Настройки", "title"))
+        head.addWidget(_label(tr("Настройки"), "title"))
         head.addStretch(1)
         outer.addLayout(head)
         line = QFrame()
@@ -188,6 +222,7 @@ class SettingsPage(QWidget):
         grid.setColumnStretch(1, 2)
 
         left.addWidget(self._telegram_card())
+        left.addWidget(self._security_card())
         left.addWidget(self._sync_card())
         left.addWidget(self._projects_card())
         left.addWidget(self._appearance_card())
@@ -199,22 +234,22 @@ class SettingsPage(QWidget):
     # ---- Telegram ---------------------------------------------------------------------
 
     def _telegram_card(self) -> Card:
-        c = Card("send", "Telegram", "Подключение к аккаунту, в «Избранном» которого хранятся проекты")
+        c = Card("send", "Telegram", tr("Подключение к аккаунту, в «Избранном» которого хранятся проекты"))
         box = QFrame()
         box.setObjectName("insetBox")
         bl = QHBoxLayout(box)
         bl.setContentsMargins(14, 8, 8, 8)
         self.dot = QLabel("●")
         bl.addWidget(self.dot)
-        self.account = QLabel("Подключение…")
+        self.account = QLabel(tr("Подключение…"))
         bl.addWidget(self.account, 1)
-        self.btn_reconnect = QPushButton("  Переподключить")
+        self.btn_reconnect = QPushButton("  " + tr("Переподключить"))
         self.btn_reconnect.setIcon(icon("sync", theme.TEXT, 16))
         self.btn_reconnect.clicked.connect(self._reconnect)
         bl.addWidget(self.btn_reconnect)
         c.rows.setContentsMargins(52, 12, 0, 4)
         c.add(box)
-        out = QPushButton("Выйти из аккаунта")
+        out = QPushButton(tr("Выйти из аккаунта"))
         out.setObjectName("dangerLink")
         out.setCursor(Qt.PointingHandCursor)
         out.clicked.connect(self.logout.emit)
@@ -228,50 +263,71 @@ class SettingsPage(QWidget):
     def set_account(self, name: str, connected: bool | None, username: str | None = None):
         who = f"@{username}" if username else name
         if connected:
-            self.account.setText(f"Подключено как <b>{who}</b>")
+            self.account.setText(tr("Подключено как {name}", name=f"<b>{who}</b>"))
             self.dot.setStyleSheet(f"color: {theme.GREEN};")
         elif connected is None:
-            self.account.setText("Вход не выполнен")
+            self.account.setText(tr("Вход не выполнен"))
             self.dot.setStyleSheet(f"color: {theme.MUTED};")
         else:
-            self.account.setText("Нет связи с Telegram")
+            self.account.setText(tr("Нет связи с Telegram"))
             self.dot.setStyleSheet(f"color: {theme.RED};")
         self.btn_reconnect.setEnabled(True)
 
     def _reconnect(self):
         self.btn_reconnect.setEnabled(False)
-        self.account.setText("Переподключение…")
+        self.account.setText(tr("Переподключение…"))
         self.dot.setStyleSheet(f"color: {theme.YELLOW};")
         self.reconnect.emit()
+
+    # ---- шифрование -----------------------------------------------------------------------
+
+    def _security_card(self) -> Card:
+        from ..keys import encryption_on
+        c = Card("shield", tr("Шифрование"), tr("Как файлы хранятся в «Избранном»"))
+        self.encrypt = Switch(encryption_on())
+        self.encrypt.toggled.connect(self._encryption_toggled)
+        c.row(tr("Шифровать новые проекты"), self.encrypt,
+              tr("Выключите, чтобы файлы были видны в «Избранном» как обычные документы. "
+                 "Уже отправленные проекты сохраняют свой режим."), sep=False)
+        return c
+
+    def _encryption_toggled(self, on: bool):
+        from . import encryption
+        ok = encryption.enable(self.window(), self.worker) if on else encryption.disable(self.window())
+        if not ok:  # отменили — вернуть переключатель
+            self.encrypt.blockSignals(True)
+            self.encrypt.setChecked(not on)
+            self.encrypt.blockSignals(False)
+            self.encrypt._set_pos(0.0 if on else 1.0)
 
     # ---- синхронизация ------------------------------------------------------------------
 
     def _sync_card(self) -> Card:
-        c = Card("sync", "Синхронизация", "Как проекты обмениваются версиями с Telegram")
+        c = Card("sync", tr("Синхронизация"), tr("Как проекты обмениваются версиями с Telegram"))
         self.auto_push = Switch(setting("auto_push", True))
         self.auto_push.toggled.connect(lambda v: set_setting("auto_push", v))
-        c.row("Автоотправка", self.auto_push,
-              "Сразу отправлять в Telegram после сохранения версии и загрузки файлов", sep=False)
+        c.row(tr("Автоотправка"), self.auto_push,
+              tr("Сразу отправлять в Telegram после сохранения версии и загрузки файлов"), sep=False)
         self.sync_startup = Switch(setting("sync_on_startup", True))
         self.sync_startup.toggled.connect(lambda v: set_setting("sync_on_startup", v))
-        c.row("Обновлять при запуске", self.sync_startup,
-              "Скачивать новые версии проектов из Telegram, если на компьютере нет несохранённых изменений")
+        c.row(tr("Обновлять при запуске"), self.sync_startup,
+              tr("Скачивать новые версии проектов из Telegram, если на компьютере нет несохранённых изменений"))
         self.show_cloud = Switch(setting("show_cloud", True))
         self.show_cloud.toggled.connect(lambda v: (set_setting("show_cloud", v), self.projects_changed.emit()))
-        c.row("Проекты из Telegram", self.show_cloud,
-              "Показывать в списке проекты, которых ещё нет на этом компьютере")
+        c.row(tr("Проекты из Telegram"), self.show_cloud,
+              tr("Показывать в списке проекты, которых ещё нет на этом компьютере"))
         return c
 
     # ---- проекты --------------------------------------------------------------------------
 
     def _projects_card(self) -> Card:
-        c = Card("folder", "Проекты", "Поведение по умолчанию и порядок")
+        c = Card("folder", tr("Проекты"), tr("Поведение по умолчанию и порядок"))
         self.dir_btn = QPushButton()
         self.dir_btn.setIcon(icon("folder", theme.TEXT, 16))
         self.dir_btn.setMaximumWidth(220)
         self.dir_btn.clicked.connect(self._choose_dir)
         self._show_dir()
-        c.row("Папка для проектов", self.dir_btn, "Сюда по умолчанию создаются и скачиваются проекты", sep=False)
+        c.row(tr("Папка для проектов"), self.dir_btn, tr("Сюда по умолчанию создаются и скачиваются проекты"), sep=False)
         self.sort = QComboBox()
         for key, text in SORTS:
             self.sort.addItem(text, key)
@@ -280,16 +336,16 @@ class SettingsPage(QWidget):
         self.sort.setMinimumWidth(200)
         self.sort.currentIndexChanged.connect(
             lambda _: (set_setting("project_sort", self.sort.currentData()), self.projects_changed.emit()))
-        c.row("Сортировка проектов", self.sort)
+        c.row(tr("Сортировка проектов"), self.sort)
         self.show_ext = Switch(setting("show_extensions", True))
         self.show_ext.toggled.connect(lambda v: (set_setting("show_extensions", v), self.view_changed.emit()))
-        c.row("Показывать расширения файлов", self.show_ext, "Например «отчёт.pdf» вместо «отчёт»")
+        c.row(tr("Показывать расширения файлов"), self.show_ext, tr("Например «отчёт.pdf» вместо «отчёт»"))
         self.author = QLineEdit(setting("author", ""))
         self.author.setMinimumWidth(200)
-        self.author.setPlaceholderText("Имя в истории версий")
+        self.author.setPlaceholderText(tr("Имя в истории версий"))
         self.author.editingFinished.connect(
             lambda: self.author.text().strip() and set_setting("author", self.author.text().strip()))
-        c.row("Автор версий", self.author, "Это имя видно в истории версий")
+        c.row(tr("Автор версий"), self.author, tr("Это имя видно в истории версий"))
         return c
 
     def _show_dir(self):
@@ -298,7 +354,7 @@ class SettingsPage(QWidget):
         self.dir_btn.setToolTip(d)
 
     def _choose_dir(self):
-        d = QFileDialog.getExistingDirectory(self, "Папка для проектов", default_projects_dir())
+        d = QFileDialog.getExistingDirectory(self, tr("Папка для проектов"), default_projects_dir())
         if d:
             set_setting("projects_dir", d)
             self._show_dir()
@@ -307,7 +363,7 @@ class SettingsPage(QWidget):
     # ---- оформление -----------------------------------------------------------------------
 
     def _appearance_card(self) -> Card:
-        c = Card("palette", "Оформление", "Внешний вид приложения")
+        c = Card("palette", tr("Оформление"), tr("Внешний вид и язык приложения"))
         seg = QFrame()
         seg.setObjectName("segment")
         sl = QHBoxLayout(seg)
@@ -315,7 +371,7 @@ class SettingsPage(QWidget):
         sl.setSpacing(2)
         self.theme_group = QButtonGroup(self)
         cur = setting("theme", "system")
-        for key, text in (("system", "Системная"), ("light", "Светлая"), ("dark", "Тёмная")):
+        for key, text in (("system", tr("Системная")), ("light", tr("Светлая")), ("dark", tr("Тёмная"))):
             b = QPushButton(text)
             b.setObjectName("segmentButton")
             b.setCheckable(True)
@@ -325,12 +381,20 @@ class SettingsPage(QWidget):
             self.theme_group.addButton(b)
             sl.addWidget(b)
         self.theme_group.buttonClicked.connect(self._theme_clicked)
-        c.row("Тема", seg, sep=False)
+        c.row(tr("Тема"), seg, sep=False)
+        self.language = QComboBox()
+        self.language.setMinimumWidth(200)
+        self.language.addItem(icon("globe", theme.TEXT, 16), tr("Язык системы"), "system")
+        for code, name in i18n.LANGS.items():
+            self.language.addItem(icon("globe", theme.TEXT, 16), name, code)
+        self.language.setCurrentIndex(max(0, self.language.findData(setting("language", "system"))))
+        self.language.currentIndexChanged.connect(self._language_changed)
+        c.row(tr("Язык"), self.language, "English · Русский · Українська · Polski")
         self.restart_row = QFrame()
         rl = QHBoxLayout(self.restart_row)
         rl.setContentsMargins(0, 0, 0, 6)
-        rl.addWidget(_label("Новая тема применится после перезапуска.", "muted"), 1)
-        rb = QPushButton("Перезапустить")
+        rl.addWidget(_label(tr("Изменения применятся после перезапуска."), "muted"), 1)
+        rb = QPushButton(tr("Перезапустить"))
         rb.setObjectName("accent")
         rb.clicked.connect(self.restart_requested.emit)
         rl.addWidget(rb)
@@ -339,25 +403,31 @@ class SettingsPage(QWidget):
         return c
 
     def _theme_clicked(self, b):
-        key = b.property("key")
-        set_setting("theme", key)
-        self.restart_row.setVisible(theme.resolve(key) != theme.current)
+        set_setting("theme", b.property("key"))
+        self._update_restart_row()
+
+    def _language_changed(self, _=None):
+        set_setting("language", self.language.currentData())
+        self._update_restart_row()
+
+    def _update_restart_row(self):
+        self.restart_row.setVisible(theme.resolve() != theme.current or i18n.resolve() != i18n.current)
 
     # ---- о программе ----------------------------------------------------------------------
 
     def _about_card(self) -> Card:
-        c = Card("info", "О программе")
+        c = Card("info", tr("О программе"))
         c.rows.setContentsMargins(0, 12, 0, 0)
         c.add(_label(APP_NAME, "bigTitle"))
         try:
             from .. import _core
-            core = f"Rust-ядро · {_core.threads()} потоков"
+            core = tr("Rust-ядро") + " · " + plural(_core.threads(), "поток|потока|потоков")
         except ImportError:
-            core = "Rust-ядро не найдено"
-        c.add(_label(f"Версия {__version__}  ·  {core}", "muted"))
+            core = tr("Rust-ядро не найдено")
+        c.add(_label(tr("Версия {v}", v=__version__) + f"  ·  {core}", "muted"))
         c.rows.addSpacing(8)
-        c.add(_label("Контроль версий для ваших файлов прямо в «Избранном» Telegram: проекты, история, "
-                     "ветки и синхронизация. Данные шифруются на компьютере.", "muted"))
+        c.add(_label(tr("Контроль версий для ваших файлов прямо в «Избранном» Telegram: проекты, история, "
+                        "ветки и синхронизация. Данные шифруются на компьютере."), "muted"))
         c.rows.addSpacing(6)
         for i, (ic, text, url) in enumerate(LINKS):
             if i:
@@ -383,18 +453,18 @@ class SettingsPage(QWidget):
     # ---- данные -------------------------------------------------------------------------------
 
     def _data_card(self) -> Card:
-        c = Card("database", "Данные", "Локальные данные приложения и кеш")
+        c = Card("database", tr("Данные"), tr("Локальные данные приложения и кеш"))
         c.rows.setContentsMargins(0, 14, 0, 4)
         self.cache_info = _label("", "muted")
         c.add(self.cache_info)
         c.rows.addSpacing(10)
-        b = QPushButton("  Очистить кеш")
+        b = QPushButton("  " + tr("Очистить кеш"))
         b.setIcon(icon("trash", theme.TEXT, 16))
         b.setMinimumHeight(38)
         b.clicked.connect(self._clear_cache)
         c.add(b)
         c.rows.addSpacing(8)
-        r = QPushButton("  Сбросить данные приложения")
+        r = QPushButton("  " + tr("Сбросить данные приложения"))
         r.setObjectName("dangerOutline")
         r.setIcon(icon("sync", theme.RED, 16))
         r.setMinimumHeight(38)
@@ -402,10 +472,10 @@ class SettingsPage(QWidget):
         c.add(r)
         c.rows.addSpacing(10)
         row = QHBoxLayout()
-        where = _label("Настройки, вход и ключ хранятся в папке данных приложения.", "muted")
+        where = _label(tr("Настройки, вход и ключ хранятся в папке данных приложения."), "muted")
         where.setToolTip(str(config.home()))
         row.addWidget(where, 1)
-        o = QPushButton("Открыть папку")
+        o = QPushButton(tr("Открыть папку"))
         o.setObjectName("flat")
         o.clicked.connect(lambda: os.startfile(str(config.home())))
         row.addWidget(o)
@@ -415,16 +485,16 @@ class SettingsPage(QWidget):
 
     def update_cache_info(self):
         size = dir_size(config.cache_dir())
-        self.cache_info.setText(f"Кеш скачанных данных: {human_size(size)}. Его можно удалить — "
-                                "при необходимости он скачается из Telegram заново.")
+        self.cache_info.setText(tr("Кеш скачанных данных: {size}. Его можно удалить — "
+                                   "при необходимости он скачается из Telegram заново.", size=human_size(size)))
 
     def _clear_cache(self):
         if not self.worker.idle:
-            dialogs.information(self, "Очистка кеша", "Дождитесь окончания текущей операции.")
+            dialogs.information(self, tr("Очистка кеша"), tr("Дождитесь окончания текущей операции."))
             return
         size = dir_size(config.cache_dir())
-        if dialogs.question(self, "Очистить кеш", f"Удалить кеш ({human_size(size)})? Проекты, версии и "
-                            "данные в Telegram не затрагиваются.") != dialogs.QMessageBox.Yes:
+        if dialogs.question(self, tr("Очистить кеш"), tr("Удалить кеш ({size})? Проекты, версии и "
+                            "данные в Telegram не затрагиваются.", size=human_size(size))) != dialogs.QMessageBox.Yes:
             return
 
         def fn():
@@ -443,13 +513,13 @@ class SettingsPage(QWidget):
             thumbs().cache.clear()
             self.update_cache_info()
 
-        self.worker.submit(fn, ok, lambda e: dialogs.warning(self, "Ошибка", str(e)), "Очистка кеша…")
+        self.worker.submit(fn, ok, lambda e: dialogs.warning(self, tr("Ошибка"), str(e)), tr("Очистка кеша…"))
 
     def _reset(self):
         r = dialogs.question(
-            self, "Сбросить данные приложения",
-            "Будут удалены настройки, список проектов, кеш и вход в Telegram на этом компьютере. "
-            "Приложение перезапустится и попросит войти заново.\n\n"
-            "Папки проектов на компьютере и все данные в «Избранном» Telegram останутся.")
+            self, tr("Сбросить данные приложения"),
+            tr("Будут удалены настройки, список проектов, кеш и вход в Telegram на этом компьютере. "
+               "Приложение перезапустится и попросит войти заново.") + "\n\n"
+            + tr("Папки проектов на компьютере и все данные в «Избранном» Telegram останутся."))
         if r == dialogs.QMessageBox.Yes:
             self.reset_requested.emit()
