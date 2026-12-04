@@ -9,6 +9,16 @@ __pycache__/
 build/
 dist/
 
+# Rust
+rust/target/
+tgvc/_core*.pyd
+tgvc/_core*.so
+tgvc/_core*.pdb
+
+# Ключи приложения Telegram (встраиваются только в сборку)
+packaging/api_credentials.json
+tgvc/_embedded_api.py
+
 # Данные TGVC (проекты, сессии и ключи — никогда не в Git)
 .tgvc/
 *.session

@@ -20,7 +20,7 @@ from pathlib import Path
 from . import config
 from .errors import TGVCError
 from .merge import is_text, merge_lines
-from .objects import BLOB, COMMIT, ObjectStore, dumps
+from .objects import BLOB, COMMIT, TREE, ObjectStore, dumps
 
 DIRNAME = ".tgvc"
 IGNORE_FILE = ".tgvcignore"
@@ -181,13 +181,20 @@ class Repo:
         cache = config.read_json(self.dir / "index.json", {}) or {}
         new_cache = {}
         flat = {}
-        for rel, st in self.scan().items():
+        todo: list[str] = []
+        files = self.scan()
+        self.last_scan = files  # для файлового браузера (размеры, даты)
+        for rel, st in files.items():
             c = cache.get(rel)
             if c and c[0] == st.st_size and c[1] == st.st_mtime_ns and (not write or self.store.has(c[2])):
-                oid = c[2]
+                flat[rel] = (c[2], st.st_size)
+                new_cache[rel] = c
             else:
-                oid, _ = self.store.hash_file(self.root / rel, write)
-            flat[rel] = (oid, st.st_size)
+                todo.append(rel)
+        # все изменённые файлы хешируются одним параллельным вызовом Rust-ядра
+        for rel, (oid, size) in zip(todo, self.store.hash_files(self.root, todo, write)):
+            st = files[rel]
+            flat[rel] = (oid, size)
             new_cache[rel] = [st.st_size, st.st_mtime_ns, oid]
         config.write_json(self.dir / "index.json", new_cache)
         return flat
@@ -277,6 +284,60 @@ class Repo:
             if self.store.has(c):
                 dq.extend(self.read_commit(c)["parents"])
         return None
+
+    def _tree_changes(self, old: str | None, new: str, prefix: str = ""):
+        """Файлы, добавленные или изменённые в дереве new относительно old: (путь, id)."""
+        if old == new:
+            return
+        old_e = {e[0]: e for e in self.store.get_json(old, TREE)} if old else {}
+        for name, kind, oid, _size in self.store.get_json(new, TREE):
+            o = old_e.get(name)
+            if o and o[2] == oid:
+                continue  # поддерево не менялось — не заходим в него
+            if kind == "d":
+                yield from self._tree_changes(o[2] if o and o[1] == "d" else None, oid, prefix + name + "/")
+            else:
+                yield prefix + name, oid
+
+    def version_counts(self, limit: int = 2000) -> dict[str, int]:
+        """Сколько разных версий было у каждого файла в истории текущей ветки."""
+        ids: dict[str, set] = {}
+        for _cid, c in self.log(limit=limit):
+            parent = c["parents"][0] if c["parents"] else None
+            ptree = self.store.commit_tree(parent) if parent and self.store.has(parent) else None
+            for path, oid in self._tree_changes(ptree, c["tree"]):
+                ids.setdefault(path, set()).add(oid)
+        return {p: len(s) for p, s in ids.items()}
+
+    def entry_at(self, tree: str | None, path: str) -> tuple[str, int] | None:
+        """(id, размер) файла по пути внутри дерева или None."""
+        parts = path.split("/")
+        for i, part in enumerate(parts):
+            if not tree:
+                return None
+            e = next((x for x in self.store.get_json(tree, TREE) if x[0] == part), None)
+            if e is None:
+                return None
+            if i == len(parts) - 1:
+                return (e[2], e[3]) if e[1] == "f" else None
+            if e[1] != "d":
+                return None
+            tree = e[2]
+        return None
+
+    def file_history(self, path: str, limit: int = 2000) -> list[tuple[str, dict, str, int]]:
+        """Версии файла: [(коммит, данные коммита, id файла, размер)], новые первыми."""
+        out = []
+        for cid, c in self.log(limit=limit):
+            cur = self.entry_at(c["tree"], path)
+            if cur is None:
+                continue
+            parent = c["parents"][0] if c["parents"] else None
+            prev = (self.entry_at(self.store.commit_tree(parent), path)
+                    if parent and self.store.has(parent) else None)
+            if prev is None or prev[0] != cur[0]:
+                out.append((cid, c, cur[0], cur[1]))
+        return out
 
     def commit_changes(self, cid: str) -> list[tuple[str, str, str | None, str | None]]:
         """Изменения коммита относительно первого родителя: [(A|M|D, путь, старый id, новый id)]."""

@@ -23,9 +23,10 @@ def _remote_and_key():
 
 def cmd_login(a):
     import os
+    from .app_credentials import get_api
     cfg = config.load_config()
     if not os.environ.get("TGVC_REMOTE") and cfg.get("backend", "telegram") == "telegram":
-        if a.api_id or not cfg.get("api_id"):
+        if a.api_id or get_api() is None:
             print("Нужны api_id и api_hash: https://my.telegram.org → API development tools")
             cfg["api_id"] = int(a.api_id or input("api_id: ").strip())
             cfg["api_hash"] = a.api_hash or input("api_hash: ").strip()

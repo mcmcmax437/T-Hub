@@ -22,7 +22,7 @@ from . import FORMAT_VERSION, config
 from .crypto import Cipher
 from .errors import MissingObject, RemoteConflict, TGVCError
 from .objects import COMMIT, LARGE, TREE, ObjectStore, compress, decompress
-from .pack import MAX_PACK_SIZE, PackWriter, decode_index, decode_object
+from .pack import decode_index, open_objects, write_pack
 from .remote.base import TAG, TAG_HEAD, TAG_PACK, Remote, caption_fields
 from .repo import Repo
 
@@ -160,9 +160,18 @@ class RemoteProject:
 
     # ---- скачивание объектов -----------------------------------------------------
 
-    def fetch(self, ids: list[str], sink: Callable[[str, bytes], None]) -> None:
+    def fetch(self, ids: list[str], sink: Callable[[str, bytes], None],
+              store: ObjectStore | None = None) -> None:
+        """Скачивает объекты. Если задан store, блобы сразу сохраняются в него
+        (в Rust, параллельно), а sink получает только остальные объекты."""
         if not ids:
             return
+        store_root = str(store.root) if store is not None else None
+
+        def emit(batch: list[tuple[str, bytes]]):
+            for (oid, _), raw in zip(batch, open_objects(self.cipher, batch, store_root)):
+                if raw is not None:
+                    sink(oid, raw)
         loc = self.locations()
         sizes = {p["msg"]: p["size"] for p in self.head["packs"]}
         by_pack = defaultdict(list)
@@ -182,9 +191,15 @@ class RemoteProject:
                 try:
                     self.remote.download(msg, tmp, progress_factory("скачивание пакета"))
                     with open(tmp, "rb") as f:
+                        batch, batch_bytes = [], 0
                         for off, ln, oid in items:
                             f.seek(off)
-                            sink(oid, decode_object(self.cipher, oid, f.read(ln)))
+                            batch.append((oid, f.read(ln)))
+                            batch_bytes += ln
+                            if batch_bytes >= 256 * 1024 * 1024:  # ограничение памяти
+                                emit(batch)
+                                batch, batch_bytes = [], 0
+                        emit(batch)
                 finally:
                     os.remove(tmp)
                 continue
@@ -200,8 +215,7 @@ class RemoteProject:
                     start = group[0][0]
                     end = max(o + l for o, l, _ in group)
                     data = self.remote.read_range(msg, start, end - start)
-                    for off, ln, oid in group:
-                        sink(oid, decode_object(self.cipher, oid, data[off - start: off - start + ln]))
+                    emit([(oid, data[off - start: off - start + ln]) for off, ln, oid in group])
                 group = [item] if item is not None else []
 
     def fetch_many(self, ids: list[str]) -> dict[str, bytes]:
@@ -218,15 +232,15 @@ def ensure_files(rp: RemoteProject, store: ObjectStore, files: list[str]) -> Non
     files = [f for f in dict.fromkeys(files) if not store.has(f)]
     larges: list[tuple[str, bytes]] = []
 
-    def sink(oid, raw):
+    def sink(oid, raw):  # блобы сохраняет Rust-ядро, сюда приходят только списки кусков
         if raw[:1] == LARGE:
             larges.append((oid, raw))
         else:
             store.put_raw(raw, oid)
 
-    rp.fetch(files, sink)
+    rp.fetch(files, sink, store)
     chunks = [c for _, raw in larges for c in json.loads(raw[1:])["chunks"] if not store.has(c)]
-    rp.fetch(list(dict.fromkeys(chunks)), lambda o, r: store.put_raw(r, o))
+    rp.fetch(list(dict.fromkeys(chunks)), lambda o, r: store.put_raw(r, o), store)
     for oid, raw in larges:
         store.put_raw(raw, oid)
 
@@ -358,18 +372,15 @@ def push(repo: Repo, remote: Remote, cipher: Cipher, branches: list[str] | None 
         while i < len(objects):
             n = len(head["packs"]) + len(new_packs) + 1
             path = os.path.join(tmpdir, f"pack{n}.tgvc")
-            w = PackWriter(path, cipher)
-            while i < len(objects) and (w.size < MAX_PACK_SIZE or not w.index):
-                w.add(objects[i], store.get_raw(objects[i]))
-                i += 1
-            info = w.finish()
+            consumed, info, index = write_pack(str(store.root), objects[i:], path, cipher)
+            i += consumed
             filename = f"{repo.cfg['name']}.{repo.cfg['project_id']}.pack{n}.tgvc"
             caption = (f"{TAG} {TAG_PACK}\nproject: {repo.cfg['name']}\nid: {repo.cfg['project_id']}\n"
                        f"objects: {info['count']}\nСлужебный пакет данных TGVC. Не удаляйте его.")
             msg = remote.send_file(path, filename, caption, progress_factory(f"загрузка пакета {n}"))
             os.remove(path)
             pack = {"msg": msg, **info}
-            config.write_json(rp._index_cache(msg), w.index)
+            config.write_json(rp._index_cache(msg), index)
             new_packs.append(pack)
     finally:
         for f in os.listdir(tmpdir):

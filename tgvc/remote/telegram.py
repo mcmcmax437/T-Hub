@@ -47,6 +47,39 @@ class TelegramRemote(Remote):
         except SessionPasswordNeededError:
             return False
 
+    def qr_login(self, on_url, should_stop) -> bool | None:
+        """Вход по QR-коду (Telegram → Настройки → Устройства → Подключить устройство).
+
+        on_url(url) вызывается для каждого нового QR (код обновляется примерно
+        раз в 30 с). Возвращает True — вход выполнен, False — нужен облачный
+        пароль, None — отменено (should_stop() вернул True).
+        """
+        import asyncio
+        from telethon.errors import SessionPasswordNeededError
+
+        async def run():
+            qr = await self.client.qr_login()
+            on_url(qr.url)
+            while True:
+                # ждём весь срок жизни токена одним вызовом, чтобы не пропустить скан
+                task = asyncio.ensure_future(qr.wait())
+                while not task.done():
+                    if should_stop():
+                        task.cancel()
+                        return None
+                    await asyncio.sleep(0.25)
+                try:
+                    task.result()
+                    return True
+                except asyncio.TimeoutError:
+                    await qr.recreate()
+                    on_url(qr.url)
+
+        try:
+            return asyncio.get_event_loop().run_until_complete(run())
+        except SessionPasswordNeededError:
+            return False
+
     def sign_in_password(self, password: str) -> None:
         self.client.sign_in(password=password)
 

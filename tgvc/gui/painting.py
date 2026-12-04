@@ -1,0 +1,331 @@
+"""Векторная отрисовка: папки, значки типов файлов, иконки кнопок.
+
+Всё рисуется кодом (QPainter), без внешних картинок — чётко на любом
+масштабе экрана и не требует ресурсов в сборке.
+"""
+
+import math
+import os
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import (QBrush, QColor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath,
+                           QPen, QPixmap)
+
+IMAGE_EXT = {"png", "jpg", "jpeg", "gif", "bmp", "webp", "ico", "tif", "tiff", "svg"}
+VIDEO_EXT = {"mp4", "mov", "avi", "mkv", "webm", "wmv", "m4v", "flv"}
+AUDIO_EXT = {"mp3", "wav", "flac", "ogg", "m4a", "aac", "wma"}
+ARCHIVE_EXT = {"zip", "rar", "7z", "tar", "gz", "bz2", "xz", "iso"}
+CODE_EXT = {"py", "js", "ts", "tsx", "jsx", "rs", "c", "cpp", "h", "hpp", "cs", "java", "kt", "go",
+            "php", "rb", "swift", "html", "css", "scss", "json", "xml", "yml", "yaml", "toml", "sql",
+            "sh", "ps1", "bat", "md", "lua", "dart", "vue"}
+DOC_COLORS = {
+    "pdf": "#e5484d", "doc": "#2f6fdb", "docx": "#2f6fdb", "xls": "#1f9d55", "xlsx": "#1f9d55",
+    "csv": "#1f9d55", "ppt": "#e8692b", "pptx": "#e8692b", "txt": "#8a93a3", "fig": "#a259ff",
+    "psd": "#31a8ff", "ai": "#ff9a00", "exe": "#6b7280", "dll": "#6b7280",
+}
+
+
+def ext_of(name: str) -> str:
+    return os.path.splitext(name)[1][1:].lower()
+
+
+def kind_of(name: str) -> str:
+    e = ext_of(name)
+    if e in IMAGE_EXT:
+        return "image"
+    if e in VIDEO_EXT:
+        return "video"
+    if e in AUDIO_EXT:
+        return "audio"
+    if e in ARCHIVE_EXT:
+        return "archive"
+    if e in CODE_EXT:
+        return "code"
+    return "doc"
+
+
+def type_color(name: str) -> str:
+    e = ext_of(name)
+    if e in DOC_COLORS:
+        return DOC_COLORS[e]
+    return {"video": "#7a7f8a", "audio": "#c2410c", "archive": "#d29922", "code": "#3b82f6",
+            "image": "#14b8a6"}.get(kind_of(name), "#8a93a3")
+
+
+# ---- папка ----------------------------------------------------------------------------
+
+def paint_folder(p: QPainter, r: QRectF, color: str) -> None:
+    """Папка в стиле macOS: задняя часть с ушком + передняя панель с градиентом."""
+    c = QColor(color)
+    w, h = r.width(), r.height()
+    x, y = r.x(), r.y()
+    rad = h * 0.12
+    back = QPainterPath()
+    back.moveTo(x + rad, y)
+    back.lineTo(x + w * 0.38, y)
+    back.lineTo(x + w * 0.46, y + h * 0.13)
+    back.lineTo(x + w - rad, y + h * 0.13)
+    back.quadTo(x + w, y + h * 0.13, x + w, y + h * 0.13 + rad)
+    back.lineTo(x + w, y + h - rad)
+    back.quadTo(x + w, y + h, x + w - rad, y + h)
+    back.lineTo(x + rad, y + h)
+    back.quadTo(x, y + h, x, y + h - rad)
+    back.lineTo(x, y + rad)
+    back.quadTo(x, y, x + rad, y)
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    p.setBrush(c.darker(125))
+    p.drawPath(back)
+    front = QRectF(x, y + h * 0.26, w, h * 0.74)
+    g = QLinearGradient(front.topLeft(), front.bottomLeft())
+    g.setColorAt(0, c.lighter(118))
+    g.setColorAt(1, c)
+    p.setBrush(QBrush(g))
+    p.drawRoundedRect(front, rad, rad)
+    p.restore()
+
+
+# ---- значки файлов ------------------------------------------------------------------
+
+def paint_file_icon(p: QPainter, r: QRectF, name: str) -> None:
+    """Значок документа: лист с загнутым углом и цветной плашкой расширения."""
+    e = ext_of(name).upper()[:4] or "FILE"
+    color = QColor(type_color(name))
+    k = kind_of(name)
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing)
+    if k == "video":
+        _paint_video(p, r)
+        p.restore()
+        return
+    size = min(r.width(), r.height())
+    w, h = size * 0.62, size * 0.78
+    x, y = r.center().x() - w / 2, r.center().y() - h / 2
+    fold = w * 0.3
+    sheet = QPainterPath()
+    sheet.moveTo(x + 6, y)
+    sheet.lineTo(x + w - fold, y)
+    sheet.lineTo(x + w, y + fold)
+    sheet.lineTo(x + w, y + h - 6)
+    sheet.quadTo(x + w, y + h, x + w - 6, y + h)
+    sheet.lineTo(x + 6, y + h)
+    sheet.quadTo(x, y + h, x, y + h - 6)
+    sheet.lineTo(x, y + 6)
+    sheet.quadTo(x, y, x + 6, y)
+    p.setPen(Qt.NoPen)
+    p.setBrush(color if e == "PDF" else QColor("#2e2e31"))
+    p.drawPath(sheet)
+    corner = QPainterPath()
+    corner.moveTo(x + w - fold, y)
+    corner.lineTo(x + w - fold, y + fold - 4)
+    corner.quadTo(x + w - fold, y + fold, x + w - fold + 4, y + fold)
+    corner.lineTo(x + w, y + fold)
+    corner.closeSubpath()
+    p.setBrush(QColor(255, 255, 255, 70) if e == "PDF" else QColor("#404044"))
+    p.drawPath(corner)
+    f = QFont()
+    f.setBold(True)
+    f.setPixelSize(max(9, int(size * (0.15 if len(e) <= 3 else 0.12))))
+    p.setFont(f)
+    if e == "PDF":
+        p.setPen(QColor("white"))
+        p.drawText(QRectF(x, y + h * 0.35, w, h * 0.4), Qt.AlignCenter, "PDF")
+    else:
+        badge = QRectF(x - w * 0.12, y + h * 0.52, w * 0.85, h * 0.26)
+        p.setBrush(color)
+        p.drawRoundedRect(badge, 4, 4)
+        p.setPen(QColor("white"))
+        p.drawText(badge, Qt.AlignCenter, e)
+        p.setPen(QPen(QColor("#56565c"), max(1.5, size * 0.025), Qt.SolidLine, Qt.RoundCap))
+        for i in range(3):
+            yy = y + h * (0.2 + i * 0.1)
+            p.drawLine(QPointF(x + w * 0.18, yy), QPointF(x + w * (0.7 if i < 2 else 0.5), yy))
+    p.restore()
+
+
+def _paint_video(p: QPainter, r: QRectF) -> None:
+    g = QLinearGradient(r.topLeft(), r.bottomRight())
+    g.setColorAt(0, QColor("#26282c"))
+    g.setColorAt(1, QColor("#3d4047"))
+    p.setPen(Qt.NoPen)
+    p.setBrush(QBrush(g))
+    p.drawRect(r)
+    c = r.center()
+    s = min(r.width(), r.height()) * 0.16
+    tri = QPainterPath()
+    tri.moveTo(c.x() - s * 0.7, c.y() - s)
+    tri.lineTo(c.x() + s, c.y())
+    tri.lineTo(c.x() - s * 0.7, c.y() + s)
+    tri.closeSubpath()
+    p.setBrush(QColor(255, 255, 255, 230))
+    p.drawPath(tri)
+
+
+# ---- иконки кнопок ------------------------------------------------------------------
+
+def icon(name: str, color: str = "#e4e4e4", size: int = 18) -> QIcon:
+    """Простые линейные иконки для кнопок интерфейса."""
+    ratio = 2
+    pm = QPixmap(size * ratio, size * ratio)
+    pm.setDevicePixelRatio(ratio)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    pen = QPen(QColor(color), 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.NoBrush)
+    s = size
+    m = s * 0.15
+
+    def line(x1, y1, x2, y2):
+        p.drawLine(QPointF(x1 * s, y1 * s), QPointF(x2 * s, y2 * s))
+
+    if name == "folder":
+        path = QPainterPath()
+        path.moveTo(m, s * 0.28)
+        path.lineTo(s * 0.4, s * 0.28)
+        path.lineTo(s * 0.48, s * 0.36)
+        path.lineTo(s - m, s * 0.36)
+        path.lineTo(s - m, s * 0.8)
+        path.lineTo(m, s * 0.8)
+        path.closeSubpath()
+        p.drawPath(path)
+    elif name == "star":
+        pts = []
+        for i in range(10):
+            a = -math.pi / 2 + i * math.pi / 5
+            rr = s * (0.4 if i % 2 == 0 else 0.17)
+            pts.append(QPointF(s / 2 + rr * math.cos(a), s * 0.53 + rr * math.sin(a)))
+        path = QPainterPath(pts[0])
+        for pt in pts[1:]:
+            path.lineTo(pt)
+        path.closeSubpath()
+        p.drawPath(path)
+    elif name == "gear":
+        c = QPointF(s / 2, s / 2)
+        p.drawEllipse(c, s * 0.12, s * 0.12)
+        path = QPainterPath()
+        for i in range(16):
+            a = i * math.pi / 8
+            rr = s * (0.38 if i % 2 == 0 else 0.29)
+            pt = QPointF(s / 2 + rr * math.cos(a), s / 2 + rr * math.sin(a))
+            path.moveTo(pt) if i == 0 else path.lineTo(pt)
+        path.closeSubpath()
+        p.drawPath(path)
+    elif name == "grid":
+        for gx in (0.2, 0.56):
+            for gy in (0.2, 0.56):
+                p.drawRoundedRect(QRectF(gx * s, gy * s, s * 0.25, s * 0.25), 2, 2)
+    elif name == "list":
+        for yy in (0.28, 0.5, 0.72):
+            line(0.2, yy, 0.8, yy)
+    elif name == "plus":
+        line(0.5, 0.2, 0.5, 0.8)
+        line(0.2, 0.5, 0.8, 0.5)
+    elif name == "upload":
+        path = QPainterPath()
+        path.moveTo(s * 0.3, s * 0.72)
+        path.cubicTo(s * 0.05, s * 0.72, s * 0.05, s * 0.4, s * 0.3, s * 0.42)
+        path.cubicTo(s * 0.32, s * 0.18, s * 0.68, s * 0.18, s * 0.7, s * 0.4)
+        path.cubicTo(s * 0.95, s * 0.4, s * 0.95, s * 0.72, s * 0.7, s * 0.72)
+        p.drawPath(path)
+        line(0.5, 0.82, 0.5, 0.5)
+        line(0.4, 0.6, 0.5, 0.5)
+        line(0.6, 0.6, 0.5, 0.5)
+    elif name == "download":
+        line(0.5, 0.18, 0.5, 0.64)
+        line(0.32, 0.47, 0.5, 0.65)
+        line(0.68, 0.47, 0.5, 0.65)
+        line(0.2, 0.82, 0.8, 0.82)
+    elif name == "search":
+        p.drawEllipse(QPointF(s * 0.44, s * 0.44), s * 0.24, s * 0.24)
+        line(0.62, 0.62, 0.82, 0.82)
+    elif name == "back":
+        line(0.6, 0.25, 0.37, 0.5)
+        line(0.37, 0.5, 0.6, 0.75)
+    elif name == "forward":
+        line(0.4, 0.25, 0.63, 0.5)
+        line(0.63, 0.5, 0.4, 0.75)
+    elif name == "more":
+        p.setBrush(QColor(color))
+        p.setPen(Qt.NoPen)
+        for xx in (0.25, 0.5, 0.75):
+            p.drawEllipse(QPointF(xx * s, s / 2), s * 0.07, s * 0.07)
+    elif name == "sync":
+        rect = QRectF(s * 0.2, s * 0.2, s * 0.6, s * 0.6)
+        p.drawArc(rect, 30 * 16, 150 * 16)
+        p.drawArc(rect, 210 * 16, 150 * 16)
+        line(0.24, 0.24, 0.24, 0.42)
+        line(0.24, 0.42, 0.42, 0.42)
+        line(0.76, 0.76, 0.76, 0.58)
+        line(0.76, 0.58, 0.58, 0.58)
+    elif name == "history":
+        p.drawEllipse(QPointF(s / 2, s / 2), s * 0.32, s * 0.32)
+        line(0.5, 0.32, 0.5, 0.5)
+        line(0.5, 0.5, 0.63, 0.6)
+    elif name == "branch":
+        p.drawEllipse(QPointF(s * 0.32, s * 0.22), s * 0.08, s * 0.08)
+        p.drawEllipse(QPointF(s * 0.32, s * 0.78), s * 0.08, s * 0.08)
+        p.drawEllipse(QPointF(s * 0.7, s * 0.34), s * 0.08, s * 0.08)
+        line(0.32, 0.3, 0.32, 0.7)
+        path = QPainterPath(QPointF(s * 0.7, s * 0.42))
+        path.cubicTo(QPointF(s * 0.7, s * 0.6), QPointF(s * 0.32, s * 0.5), QPointF(s * 0.32, s * 0.66))
+        p.drawPath(path)
+    elif name == "changes":
+        path = QPainterPath()
+        path.moveTo(s * 0.25, s * 0.75)
+        path.lineTo(s * 0.3, s * 0.58)
+        path.lineTo(s * 0.65, s * 0.23)
+        path.lineTo(s * 0.77, s * 0.35)
+        path.lineTo(s * 0.42, s * 0.7)
+        path.closeSubpath()
+        p.drawPath(path)
+    elif name == "cloud":
+        path = QPainterPath()
+        path.moveTo(s * 0.3, s * 0.72)
+        path.cubicTo(s * 0.05, s * 0.72, s * 0.05, s * 0.4, s * 0.3, s * 0.42)
+        path.cubicTo(s * 0.32, s * 0.18, s * 0.68, s * 0.18, s * 0.7, s * 0.4)
+        path.cubicTo(s * 0.95, s * 0.4, s * 0.95, s * 0.72, s * 0.7, s * 0.72)
+        path.closeSubpath()
+        p.drawPath(path)
+    elif name == "lock":
+        p.drawRoundedRect(QRectF(s * 0.22, s * 0.45, s * 0.56, s * 0.38), s * 0.06, s * 0.06)
+        path = QPainterPath(QPointF(s * 0.34, s * 0.45))
+        path.lineTo(s * 0.34, s * 0.33)
+        path.arcTo(QRectF(s * 0.34, s * 0.15, s * 0.32, s * 0.36), 180, -180)
+        path.lineTo(s * 0.66, s * 0.45)
+        p.drawPath(path)
+        line(0.5, 0.58, 0.5, 0.7)
+    elif name == "key":
+        p.drawEllipse(QPointF(s * 0.34, s * 0.5), s * 0.15, s * 0.15)
+        line(0.49, 0.5, 0.84, 0.5)
+        line(0.72, 0.5, 0.72, 0.64)
+        line(0.82, 0.5, 0.82, 0.6)
+    elif name == "phone":
+        p.drawRoundedRect(QRectF(s * 0.3, s * 0.14, s * 0.4, s * 0.72), s * 0.08, s * 0.08)
+        line(0.45, 0.76, 0.55, 0.76)
+    elif name == "shield":
+        path = QPainterPath(QPointF(s * 0.5, s * 0.14))
+        path.lineTo(s * 0.8, s * 0.25)
+        path.cubicTo(QPointF(s * 0.8, s * 0.6), QPointF(s * 0.65, s * 0.76), QPointF(s * 0.5, s * 0.86))
+        path.cubicTo(QPointF(s * 0.35, s * 0.76), QPointF(s * 0.2, s * 0.6), QPointF(s * 0.2, s * 0.25))
+        path.closeSubpath()
+        p.drawPath(path)
+    elif name == "eye":
+        path = QPainterPath(QPointF(s * 0.12, s * 0.5))
+        path.quadTo(QPointF(s * 0.5, s * 0.12), QPointF(s * 0.88, s * 0.5))
+        path.quadTo(QPointF(s * 0.5, s * 0.88), QPointF(s * 0.12, s * 0.5))
+        p.drawPath(path)
+        p.drawEllipse(QPointF(s / 2, s / 2), s * 0.11, s * 0.11)
+    elif name == "check":
+        line(0.22, 0.52, 0.42, 0.72)
+        line(0.42, 0.72, 0.8, 0.3)
+    elif name == "qr":
+        for qx, qy in ((0.16, 0.16), (0.58, 0.16), (0.16, 0.58)):
+            p.drawRect(QRectF(qx * s, qy * s, s * 0.26, s * 0.26))
+        p.setBrush(QColor(color))
+        for qx, qy in ((0.6, 0.6), (0.74, 0.74), (0.6, 0.78), (0.78, 0.6)):
+            p.drawRect(QRectF(qx * s, qy * s, s * 0.06, s * 0.06))
+    p.end()
+    return QIcon(pm)

@@ -3,12 +3,13 @@
 import os
 import sys
 
-from PySide6.QtGui import QFont, QIcon
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QStyleFactory
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from .. import config
 from ..keys import has_local_key
 from ..remote import is_local_backend
+from . import dialogs, theme
 from .common import APP_NAME, friendly_error
 from .login import LoginDialog
 from .main_window import MainWindow
@@ -20,18 +21,30 @@ def _needs_login() -> bool:
         return True
     if is_local_backend():
         return False
-    cfg = config.load_config()
-    return not (cfg.get("api_id") and cfg.get("api_hash"))
+    from ..app_credentials import get_api
+    return get_api() is None
+
+
+def _prepare_process() -> None:
+    # В оконном режиме (pythonw / .exe) у процесса нет консоли: sys.stdout = None,
+    # и любой print упал бы. Пишем вывод и ошибки в журнал ~/.tgvc/tgvc-gui.log.
+    if sys.stdout is None or sys.stderr is None:
+        log = open(config.home() / "tgvc-gui.log", "a", encoding="utf-8", buffering=1)
+        sys.stdout = sys.stdout or log
+        sys.stderr = sys.stderr or log
+    if sys.platform == "win32":
+        try:  # своя иконка и группа на панели задач, а не иконка Python
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("TGVC.Desktop")
+        except Exception:
+            pass
 
 
 def main() -> int:
+    _prepare_process()
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
-    if "windows11" in [s.lower() for s in QStyleFactory.keys()]:
-        app.setStyle("windows11")  # нативный вид Windows 11, светлая/тёмная тема как в системе
-    font = QFont("Segoe UI Variable Text")
-    font.setPointSizeF(10)
-    app.setFont(font)
+    theme.apply(app)
     icon_path = os.path.join(os.path.dirname(__file__), "icon.png")
     if os.path.exists(icon_path):
         app.setWindowIcon(QIcon(icon_path))
@@ -54,8 +67,8 @@ def main() -> int:
                 if not login():
                     app.quit()
             else:
-                win.set_account("нет связи с Telegram")
-                win.statusBar().showMessage(friendly_error(e), 10000)
+                win.set_account("Telegram", connected=False)
+                win.show_message(friendly_error(e), 15000)
 
         worker.submit(lambda: worker.remote().me(), lambda me: win.set_account(me["name"]), err)
 
@@ -71,11 +84,11 @@ def main() -> int:
                 os.remove(config.key_path())
             except OSError:
                 pass
-            win.set_account("…")
+            win.set_account("Telegram", connected=None)
             if not login():
                 app.quit()
 
-        worker.submit(fn, done, lambda e: (QMessageBox.warning(win, "Ошибка", friendly_error(e)), done()),
+        worker.submit(fn, done, lambda e: (dialogs.warning(win, "Ошибка", friendly_error(e)), done()),
                       "Выход…")
 
     win.logout_requested.connect(logout)

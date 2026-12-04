@@ -17,9 +17,10 @@ def open_remote(interactive_login: bool = False, require_auth: bool = True) -> R
         from .local import LocalRemote
         return LocalRemote(spec[len("local:"):])
 
+    from ..app_credentials import get_api
     from .telegram import TelegramRemote
-    cfg = config.load_config()
-    if not cfg.get("api_id") or not cfg.get("api_hash"):
-        raise NotLoggedIn("Сначала выполните вход: tgvc login")
-    return TelegramRemote(int(cfg["api_id"]), cfg["api_hash"], config.session_path(),
+    api = get_api()
+    if api is None:
+        raise NotLoggedIn("Не заданы api_id / api_hash приложения. Выполните: tgvc login")
+    return TelegramRemote(api[0], api[1], config.session_path(),
                           interactive_login=interactive_login, require_auth=require_auth)

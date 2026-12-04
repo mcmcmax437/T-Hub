@@ -20,7 +20,18 @@ import zstandard
 from .errors import MissingObject, TGVCError
 
 BLOB, LARGE, TREE, COMMIT = b"B", b"L", b"T", b"C"
-CHUNK_SIZE = 4 * 1024 * 1024  # файлы больше этого режутся на куски
+CHUNK_SIZE = 16 * 1024 * 1024  # максимальный размер куска большого файла (FastCDC)
+
+
+def core():
+    """Rust-ядро tgvc._core (собирается maturin из папки rust/)."""
+    try:
+        from . import _core
+    except ImportError:
+        raise TGVCError(
+            "Быстрое ядро TGVC (Rust) не собрано. Выполните в корне проекта: "
+            ".venv\\Scripts\\maturin develop --release") from None
+    return _core
 
 _cctx = zstandard.ZstdCompressor(level=6)
 _dctx = zstandard.ZstdDecompressor()
@@ -90,22 +101,19 @@ class ObjectStore:
 
     # ---- файлы -------------------------------------------------------------
 
+    def hash_files(self, root: Path, rel_paths: list[str], write: bool) -> list[tuple[str, int]]:
+        """[(id, размер)] для файлов; при write=True их объекты сохраняются.
+
+        Работает в Rust-ядре на всех ядрах процессора. Файлы больше 4 МБ
+        режутся по содержимому (FastCDC: куски 1–16 МБ, в среднем 4 МБ).
+        """
+        if not rel_paths:
+            return []
+        return core().hash_files(str(root), list(rel_paths), str(self.root) if write else None)
+
     def hash_file(self, path: Path, write: bool) -> tuple[str, int]:
-        """Возвращает (id, размер) файла; при write=True сохраняет его объекты."""
-        size = os.path.getsize(path)
-        with open(path, "rb") as f:
-            if size <= CHUNK_SIZE:
-                raw = BLOB + f.read()
-                return (self.put_raw(raw) if write else object_id(raw)), size
-            chunks = []
-            while True:
-                data = f.read(CHUNK_SIZE)
-                if not data:
-                    break
-                raw = BLOB + data
-                chunks.append(self.put_raw(raw) if write else object_id(raw))
-        raw = LARGE + dumps({"size": size, "chunks": chunks})
-        return (self.put_raw(raw) if write else object_id(raw)), size
+        path = Path(path)
+        return self.hash_files(path.parent, [path.name], write)[0]
 
     def write_file(self, oid: str, dest: Path) -> None:
         dest.parent.mkdir(parents=True, exist_ok=True)

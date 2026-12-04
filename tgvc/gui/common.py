@@ -74,7 +74,7 @@ class _DiffHighlighter(QSyntaxHighlighter):
         self.rem = QTextCharFormat()
         self.rem.setBackground(QColor(248, 81, 73, 55))
         self.hunk = QTextCharFormat()
-        self.hunk.setForeground(QColor(110, 118, 255))
+        self.hunk.setForeground(QColor(86, 156, 214))
         self.conf = QTextCharFormat()
         self.conf.setBackground(QColor(255, 170, 0, 70))
 
@@ -100,3 +100,4 @@ class DiffView(QPlainTextEdit):
         self.setFont(f)
         self._hl = _DiffHighlighter(self.document())
         self.setPlaceholderText("Выберите файл, чтобы увидеть изменения")
+        self.setStyleSheet("QPlainTextEdit { background: #181818; border: 1px solid #333336; border-radius: 6px; }")

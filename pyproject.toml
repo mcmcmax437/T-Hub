@@ -1,21 +1,20 @@
 [build-system]
-requires = ["setuptools>=68"]
-build-backend = "setuptools.build_meta"
+requires = ["maturin>=1.5,<2"]
+build-backend = "maturin"
 
 [project]
 name = "tgvc"
-version = "0.1.0"
+version = "0.2.0"
 description = "TGVC — собственная система контроля версий, хранящая данные в «Избранном» Telegram"
 requires-python = ">=3.10"
 dependencies = [
     "telethon>=1.36",
+    "cryptg>=0.4",          # ускоритель шифрования MTProto для Telethon
     "zstandard>=0.22",
     "cryptography>=42",
     "PySide6-Essentials>=6.7",
+    "segno>=1.6",
 ]
-
-[project.optional-dependencies]
-fast = ["cryptg"]
 
 [project.scripts]
 tgvc = "tgvc.cli:main"
@@ -23,5 +22,9 @@ tgvc = "tgvc.cli:main"
 [project.gui-scripts]
 tgvc-gui = "tgvc.gui.app:main"
 
-[tool.setuptools.packages.find]
-include = ["tgvc*"]
+# Python-пакет tgvc + Rust-модуль tgvc._core (папка rust/)
+[tool.maturin]
+python-source = "."
+module-name = "tgvc._core"
+manifest-path = "rust/Cargo.toml"
+profile = "release"

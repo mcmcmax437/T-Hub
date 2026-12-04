@@ -4,18 +4,58 @@
 историю и ветки в «Избранном» вашего аккаунта Telegram. Без каналов,
 групп и ботов — у каждого пользователя «Избранное» уже есть.
 
-## Установка
+## Архитектура
+
+```
+Интерфейс (Qt / PySide6)            tgvc/gui/
+Логика: ветки, слияние, синхронизация (Python)   tgvc/*.py
+Быстрое ядро tgvc._core (Rust, PyO3)  rust/src/lib.rs
+  • параллельное хеширование файлов (SHA-256) на всех ядрах
+  • нарезка больших файлов по содержимому (FastCDC, куски 1–16 МБ)
+  • шифрование (AES-256-GCM) и сборка пакетов, расшифровка и проверка
+Telegram: Telethon + cryptg (ускоритель MTProto)
+```
+
+Замер на проекте из 5000 файлов + 1 файла 512 МБ (32 ядра):
+
+| Операция | Только Python | С Rust-ядром |
+|---|---|---|
+| Первая проверка изменений | 42,6 с | 2,6 с |
+| Фиксация | 14,0 с | 3,9 с |
+| Сборка пакета 513 МБ | 26,0 с | 1,8 с |
+
+## Установка для разработки
+
+Нужны Python 3.10+, Rust (https://rustup.rs) и Visual Studio Build Tools (C++).
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e .
+.\.venv\Scripts\python.exe -m pip install maturin
+$env:VIRTUAL_ENV = "$PWD\.venv"; .\.venv\Scripts\maturin.exe develop --release
 ```
 
-После этого команда `tgvc` доступна в `.venv\Scripts\tgvc.exe`
-(или `python -m tgvc`). Для ускорения шифрования Telegram можно поставить
-`pip install cryptg`.
+`maturin develop` компилирует Rust-ядро и ставит пакет в окружение (повторите
+после изменений в `rust/`). Команда `tgvc` доступна в `.venv\Scripts\tgvc.exe`.
 
 ## Приложение (графический интерфейс)
+
+Сборка в самостоятельный `.exe` (Python на компьютере пользователя не нужен):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\build_exe.ps1
+```
+
+Перед сборкой закройте запущенное приложение. Скрипт встраивает в сборку
+api_id/api_hash приложения из `packaging\api_credentials.json` (файл не хранится
+в Git; если его нет, он создаётся из `%USERPROFILE%\.tgvc\config.json`).
+Поэтому пользователям не нужно ничего регистрировать: они входят по QR-коду
+(Telegram → Настройки → Устройства → Подключить устройство) или по номеру телефона.
+
+Результат — папка `dist\TGVC\` (около 130 МБ, внутри `TGVC.exe` и библиотеки Qt).
+Запускается `dist\TGVC\TGVC.exe`; папку целиком можно переносить на другой
+компьютер. Журнал ошибок приложения: `%USERPROFILE%\.tgvc\tgvc-gui.log`.
+
+Во время разработки можно запускать без сборки:
 
 ```powershell
 .\.venv\Scripts\tgvc-gui.exe

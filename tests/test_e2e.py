@@ -50,7 +50,7 @@ def main_test():
     (a / "src" / "app").mkdir(parents=True)
     (a / "src" / "app" / "main.py").write_text("print('hello')\n", "utf-8")
     (a / "assets").mkdir()
-    big = bytearray(os.urandom(10 * 1024 * 1024))  # 10 МБ → 3 куска
+    big = bytearray(os.urandom(40 * 1024 * 1024))  # 40 МБ → несколько кусков FastCDC (1–16 МБ)
     (a / "assets" / "video.bin").write_bytes(big)
     (a / "assets" / "logo.png").write_bytes(b"\x89PNG\0\0binary")
     (a / "node_modules").mkdir()
@@ -128,7 +128,24 @@ def main_test():
     run(a, "push")
     new = [k for k in saved_messages() if k not in before]
     sizes = [(BASE / "saved" / "files" / k).stat().st_size for k in new]
-    assert len(new) == 1 and sizes[0] < 5 * 1024 * 1024, f"загружено слишком много: {sizes}"
+    # меняется ровно один кусок: не больше максимального размера куска (16 МБ) из 40
+    assert len(new) == 1 and sizes[0] < 17 * 1024 * 1024, f"загружено слишком много: {sizes}"
+    print(f"после правки 1 байта в 40 МБ файле отправлено {sizes[0] / 1048576:.1f} МБ")
+
+    # 6b. FastCDC: вставка данных в НАЧАЛО большого файла не перезаливает весь файл
+    huge = os.urandom(48 * 1024 * 1024)
+    (a / "assets" / "huge.bin").write_bytes(huge)
+    run(a, "commit", "-m", "Большой файл 48 МБ")
+    run(a, "push")
+    (a / "assets" / "huge.bin").write_bytes(b"INSERTED" * 1000 + huge)
+    run(a, "commit", "-m", "Вставка в начало")
+    before = set(saved_messages())
+    run(a, "push")
+    new = [k for k in saved_messages() if k not in before]
+    sent = sum((BASE / "saved" / "files" / k).stat().st_size for k in new)
+    # FastCDC восстанавливает границы кусков сразу после вставки: меняются 1–2 куска
+    assert sent < 33 * 1024 * 1024, f"после вставки отправлено {sent / 1048576:.1f} МБ из 48"
+    print(f"после вставки в начало 48 МБ файла отправлено {sent / 1048576:.1f} МБ")
 
     # 7. Частичное скачивание папки без истории
     c.mkdir()

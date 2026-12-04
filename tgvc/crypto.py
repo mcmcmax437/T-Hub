@@ -29,6 +29,7 @@ def key_fingerprint(salt: bytes) -> str:
 
 class Cipher:
     def __init__(self, key: bytes, fingerprint: str = ""):
+        self.key = key  # нужен быстрому ядру (Rust) для шифрования пакетов
         self._aes = AESGCM(key)
         self.fingerprint = fingerprint
 
