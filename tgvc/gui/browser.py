@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QButtonGroup, QComboBox, QFileDialog, QHBoxLayout
                                QMenu, QMessageBox, QPushButton, QScrollArea, QToolButton, QVBoxLayout,
                                QWidget)
 
-from .. import sync
+from .. import config, sync
 from ..repo import Repo
 from . import dialogs, theme
 from .cards import CardView
@@ -246,6 +246,11 @@ class ProjectBrowser(QWidget):
         self.files.set_items([])
         self.refresh(label="Загрузка проекта…")
 
+    def refresh_view(self):
+        """Перерисовать карточки (например, после смены настройки показа расширений)."""
+        self._render_key = None
+        self._render()
+
     def refresh(self, label: str = ""):
         if not self.root or self._refreshing:
             return
@@ -328,6 +333,7 @@ class ProjectBrowser(QWidget):
         prefix = self.cwd + "/" if self.cwd else ""
         folder_counts: dict[str, int] = {}
         file_items = []
+        show_ext = config.load_config().get("show_extensions", True)
 
         def file_item(rel, size, mtime):
             st = status.get(rel)
@@ -336,7 +342,9 @@ class ProjectBrowser(QWidget):
             if st == "M" and v:
                 sub += " +"
             abs_path = str(root / rel)
-            return {"kind": "file", "title": rel.rsplit("/", 1)[-1], "rel": rel, "subtitle": sub,
+            name = rel.rsplit("/", 1)[-1]
+            label = name if show_ext or "." not in name.strip(".") else name.rsplit(".", 1)[0]
+            return {"kind": "file", "title": name, "label": label, "rel": rel, "subtitle": sub,
                     "status": st, "abs_path": abs_path, "thumb_key": f"{abs_path}|{mtime}",
                     "tooltip": rel}
 

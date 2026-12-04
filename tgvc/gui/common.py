@@ -100,4 +100,5 @@ class DiffView(QPlainTextEdit):
         self.setFont(f)
         self._hl = _DiffHighlighter(self.document())
         self.setPlaceholderText("Выберите файл, чтобы увидеть изменения")
-        self.setStyleSheet("QPlainTextEdit { background: #181818; border: 1px solid #333336; border-radius: 6px; }")
+        from . import theme
+        self.setStyleSheet(f"QPlainTextEdit {{ background: {theme.DIFF_BG}; border: 1px solid {theme.BORDER}; border-radius: 6px; }}")

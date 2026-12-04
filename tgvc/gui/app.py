@@ -1,8 +1,10 @@
 """Точка входа графического приложения."""
 
 import os
+import shutil
 import sys
 
+from PySide6.QtCore import QProcess, QSettings
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
@@ -40,6 +42,32 @@ def _prepare_process() -> None:
             pass
 
 
+def restart(app, win) -> None:
+    """Запускает новый экземпляр приложения и закрывает текущий."""
+    if getattr(sys, "frozen", False):
+        QProcess.startDetached(sys.executable, sys.argv[1:])
+    else:
+        QProcess.startDetached(sys.executable, ["-m", "tgvc.gui.app"])
+    win.close()
+    app.quit()
+
+
+def wipe_app_data() -> None:
+    """Удаляет настройки, сессию, ключ и кеш (кроме открытого журнала). Папки проектов не трогает."""
+    log = config.home() / "tgvc-gui.log"
+    for child in config.home().iterdir():
+        if child == log:
+            continue
+        if child.is_dir():
+            shutil.rmtree(child, ignore_errors=True)
+        else:
+            try:
+                child.unlink()
+            except OSError:
+                pass
+    QSettings("TGVC", "TGVC").clear()
+
+
 def main() -> int:
     _prepare_process()
     app = QApplication(sys.argv)
@@ -57,7 +85,7 @@ def main() -> int:
         if dlg.exec() != QDialog.Accepted:
             return False
         if dlg.account:
-            win.set_account(dlg.account["name"])
+            win.set_account(dlg.account["name"], True, dlg.account.get("username"))
         return True
 
     def check_session():
@@ -70,7 +98,7 @@ def main() -> int:
                 win.set_account("Telegram", connected=False)
                 win.show_message(friendly_error(e), 15000)
 
-        worker.submit(lambda: worker.remote().me(), lambda me: win.set_account(me["name"]), err)
+        worker.submit(lambda: worker.remote().me(), lambda me: win.set_account(me["name"], True, me.get("username")), err)
 
     def logout():
         def fn():
@@ -91,7 +119,26 @@ def main() -> int:
         worker.submit(fn, done, lambda e: (dialogs.warning(win, "Ошибка", friendly_error(e)), done()),
                       "Выход…")
 
+    def reset():
+        def fn():
+            try:
+                r = worker.remote()
+                if hasattr(r, "log_out"):
+                    r.log_out()
+            except Exception:  # noqa: BLE001 — нет связи: сессия всё равно будет удалена с диска
+                pass
+            finally:
+                worker.reset_remote()
+
+        def done(_=None):
+            wipe_app_data()
+            restart(app, win)
+
+        worker.submit(fn, done, lambda e: done(), "Сброс данных…")
+
     win.logout_requested.connect(logout)
+    win.reset_requested.connect(reset)
+    win.restart_requested.connect(lambda: restart(app, win))
 
     if _needs_login():
         if not login():

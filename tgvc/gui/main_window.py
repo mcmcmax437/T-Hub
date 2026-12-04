@@ -15,6 +15,7 @@ from .. import __version__, config, sync
 from ..repo import DIRNAME, Repo
 from . import dialogs, theme
 from .browser import ProjectBrowser, files_word, folders_word
+from .settings_page import SettingsPage, default_projects_dir
 from .cards import CardView
 from .common import APP_NAME, friendly_error
 from .painting import icon
@@ -52,79 +53,42 @@ def project_info(path: str) -> dict:
             "files": len(index), "folders": len(top)}
 
 
-class SettingsPage(QWidget):
-    logout = Signal()
+def project_mtime(path: str) -> float:
+    try:
+        return (Path(path) / DIRNAME / "index.json").stat().st_mtime
+    except OSError:
+        return 0.0
 
-    def __init__(self, worker):
-        super().__init__()
-        self.setObjectName("page")
-        self.worker = worker
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(28, 22, 28, 22)
-        lay.setSpacing(12)
-        lay.addWidget(_label("Настройки", "bigTitle"))
 
-        lay.addWidget(_label("Аккаунт Telegram", "title"))
-        row = QHBoxLayout()
-        self.account = _label("—")
-        row.addWidget(self.account)
-        row.addStretch(1)
-        b = QPushButton("Выйти из аккаунта")
-        b.clicked.connect(self.logout.emit)
-        row.addWidget(b)
-        lay.addLayout(row)
-        lay.addWidget(_sep())
-
-        lay.addWidget(_label("Автор версий", "title"))
-        lay.addWidget(_label("Это имя видно в истории версий.", "muted"))
-        self.author = QLineEdit(config.load_config().get("author", ""))
-        self.author.setMaximumWidth(420)
-        self.author.editingFinished.connect(self._save_author)
-        lay.addWidget(self.author)
-        lay.addWidget(_sep())
-
-        lay.addWidget(_label("Синхронизация", "title"))
-        cfg = config.load_config()
-        self.auto_push = QCheckBox("Сразу отправлять в Telegram после сохранения версии и загрузки файлов")
-        self.auto_push.setChecked(cfg.get("auto_push", True))
-        self.auto_push.toggled.connect(lambda v: self._set("auto_push", v))
-        lay.addWidget(self.auto_push)
-        self.show_cloud = QCheckBox("Показывать в списке проекты из Telegram, которых нет на этом компьютере")
-        self.show_cloud.setChecked(cfg.get("show_cloud", True))
-        self.show_cloud.toggled.connect(lambda v: self._set("show_cloud", v))
-        lay.addWidget(self.show_cloud)
-        lay.addWidget(_sep())
-
-        lay.addWidget(_label("Данные", "title"))
-        row = QHBoxLayout()
-        row.addWidget(_label(f"Настройки, сессия и ключ шифрования: {config.home()}", "muted"))
-        row.addStretch(1)
-        b = QPushButton("Открыть папку")
-        b.clicked.connect(lambda: os.startfile(str(config.home())))
-        row.addWidget(b)
-        lay.addLayout(row)
-        lay.addWidget(_sep())
-
+def startup_sync(worker) -> list[str]:
+    """Скачивает новые версии проектов, если это безопасно: ветка выбрана, изменений нет, перемотка вперёд."""
+    r, c = worker.remote_and_key()
+    quiet = lambda *_: None
+    updated = []
+    for path in config.known_projects():
         try:
-            from .. import _core
-            core = f"Rust-ядро: {_core.threads()} потоков"
-        except ImportError:
-            core = "Rust-ядро не найдено"
-        lay.addWidget(_label(f"{APP_NAME} {__version__}  ·  {core}", "muted"))
-        lay.addStretch(1)
-
-    def _set(self, key, value):
-        cfg = config.load_config()
-        cfg[key] = value
-        config.save_config(cfg)
-
-    def _save_author(self):
-        if self.author.text().strip():
-            self._set("author", self.author.text().strip())
+            repo = Repo(Path(path))
+            if not repo.cfg.get("head_msg") or not repo.branch or repo.cfg.get("merge_head"):
+                continue
+            rp = sync.fetch(repo, r, c, log=quiet)
+            if rp is None:
+                continue
+            tip, head = rp.head["refs"].get(repo.branch), repo.head()
+            if not tip or tip == head or (head and not repo.is_ancestor(head, tip)):
+                continue
+            if not repo.status().clean:
+                continue
+            repo.merge(tip, f"telegram/{repo.branch}")
+            updated.append(repo.cfg.get("name", Path(path).name))
+        except Exception:  # noqa: BLE001 — один сбойный проект не мешает остальным
+            continue
+    return updated
 
 
 class MainWindow(QMainWindow):
     logout_requested = Signal()
+    reset_requested = Signal()
+    restart_requested = Signal()
 
     def __init__(self, worker):
         super().__init__()
@@ -148,7 +112,12 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self._build_projects_page())
         self.settings = SettingsPage(worker)
         self.settings.logout.connect(self._logout)
-        self.settings.show_cloud.toggled.connect(lambda _: self.reload_projects())
+        self.settings.reconnect.connect(self.reconnect)
+        self.settings.reset_requested.connect(self.reset_requested.emit)
+        self.settings.restart_requested.connect(self.restart_requested.emit)
+        self.settings.projects_changed.connect(self.reload_projects)
+        self.settings.view_changed.connect(lambda: self.browser.refresh_view())
+        self._startup_synced = False
         self.pages.addWidget(self.settings)
         root.addWidget(self.pages, 1)
 
@@ -242,7 +211,7 @@ class MainWindow(QMainWindow):
         sl.addWidget(self.progress)
         return side
 
-    def set_account(self, name: str, connected: bool | None = True):
+    def set_account(self, name: str, connected: bool | None = True, username: str | None = None):
         self.account_name.setText(name or "Telegram")
         if connected is None:
             self.account_state.setText("● вход не выполнен")
@@ -253,9 +222,30 @@ class MainWindow(QMainWindow):
         else:
             self.account_state.setText("● нет связи")
             self.account_state.setStyleSheet(f"color: {theme.RED};")
-        self.settings.account.setText(name or "—")
+        self.settings.set_account(name, connected, username)
         if connected:
             self.refresh_cloud()
+            if not self._startup_synced and config.load_config().get("sync_on_startup", True):
+                self._startup_synced = True
+                self.worker.submit(lambda: startup_sync(self.worker), self._on_startup_sync, lambda e: None,
+                                   "Проверка обновлений в Telegram…")
+
+    def _on_startup_sync(self, updated: list[str]):
+        if updated:
+            self.show_message("Обновлено из Telegram: " + ", ".join(updated))
+            if self.current:
+                self.browser.refresh()
+            self.reload_projects()
+
+    def reconnect(self):
+        def fn():
+            self.worker.reset_remote()
+            return self.worker.remote().me()
+
+        self.worker.submit(fn, lambda me: self.set_account(me["name"], True, me.get("username")),
+                           lambda e: (self.set_account(self.account_name.text(), False),
+                                      self.show_message(friendly_error(e), 15000)),
+                           "Переподключение к Telegram…")
 
     def show_message(self, text: str, ms: int = 9000):
         self.msg_label.setText(text)
@@ -365,7 +355,13 @@ class MainWindow(QMainWindow):
         favs = set(cfg.get("favorites", []))
         q = self.search.text().strip().lower()
         items, local_ids = [], set()
-        for path in config.known_projects():
+        paths = config.known_projects()
+        order = cfg.get("project_sort", "recent")
+        if order == "name":
+            paths.sort(key=lambda x: project_info(x)["name"].lower())
+        elif order == "modified":
+            paths.sort(key=project_mtime, reverse=True)
+        for path in paths:
             info = project_info(path)
             local_ids.add(info["id"])
             if self.favorites_mode and path not in favs:
@@ -416,6 +412,7 @@ class MainWindow(QMainWindow):
     def open_project(self, path: str):
         self.current = str(Path(path).resolve())
         QSettings("TGVC", "TGVC").setValue("last_project", self.current)
+        config.remember_project(self.current)  # для сортировки «недавно открытые»
         self.content.setCurrentWidget(self.browser)
         self.browser.load(self.current, project_color(self.current))
         self.setWindowTitle(f"{project_info(self.current)['name']} — {APP_NAME}")
@@ -471,7 +468,8 @@ class MainWindow(QMainWindow):
     # ---- создание / открытие / скачивание -------------------------------------------------------
 
     def new_project(self):
-        folder = QFileDialog.getExistingDirectory(self, "Папка проекта (существующая или новая пустая)")
+        folder = QFileDialog.getExistingDirectory(self, "Папка проекта (существующая или новая пустая)",
+                                                  default_projects_dir())
         if not folder:
             return
         if (Path(folder) / DIRNAME).exists():
@@ -491,7 +489,7 @@ class MainWindow(QMainWindow):
         self.show_message("Проект создан. Загрузите файлы или сохраните первую версию.")
 
     def open_existing(self):
-        folder = QFileDialog.getExistingDirectory(self, "Папка проекта")
+        folder = QFileDialog.getExistingDirectory(self, "Папка проекта", default_projects_dir())
         if not folder:
             return
         try:
@@ -503,7 +501,8 @@ class MainWindow(QMainWindow):
         self.open_project(str(repo.root))
 
     def _clone(self, p: dict):
-        parent = QFileDialog.getExistingDirectory(self, f"Куда скачать проект «{p['name']}»?")
+        parent = QFileDialog.getExistingDirectory(self, f"Куда скачать проект «{p['name']}»?",
+                                                  default_projects_dir())
         if not parent:
             return
         dest = Path(parent) / p["name"]
@@ -529,7 +528,7 @@ class MainWindow(QMainWindow):
                                         "Пусто — весь проект без истории:")
         if not ok:
             return
-        dest = QFileDialog.getExistingDirectory(self, "Куда сохранить?")
+        dest = QFileDialog.getExistingDirectory(self, "Куда сохранить?", default_projects_dir())
         if not dest:
             return
 

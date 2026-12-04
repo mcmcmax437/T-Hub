@@ -144,7 +144,7 @@ class CardDelegate(QStyledItemDelegate):
         self.f_badge.setBold(True)
         self.more_icon = icon("more", theme.MUTED, 18).pixmap(18, 18)
         self.plus_icon = icon("plus", theme.TEXT, 28).pixmap(28, 28)
-        self.cloud_icon = icon("cloud", "#ffffff", 16).pixmap(16, 16)
+        self.cloud_icon = icon("cloud", theme.TEXT, 16).pixmap(16, 16)
 
     # геометрия
     def card_rect(self, option_rect: QRect) -> QRect:
@@ -294,7 +294,7 @@ class CardDelegate(QStyledItemDelegate):
         tw = r.width() - 28
         p.setPen(QColor(theme.TEXT))
         p.setFont(self.f_title)
-        p.drawText(QRectF(r.x() + 14, r.y() + 132, tw, 22), Qt.AlignVCenter, _elide(it["title"], self.f_title, tw))
+        p.drawText(QRectF(r.x() + 14, r.y() + 132, tw, 22), Qt.AlignVCenter, _elide(it.get("label", it["title"]), self.f_title, tw))
         p.setPen(QColor(theme.MUTED))
         p.setFont(self.f_sub)
         p.drawText(QRectF(r.x() + 14, r.y() + 156, tw, 20), Qt.AlignVCenter, it.get("subtitle", ""))
@@ -310,7 +310,7 @@ class CardDelegate(QStyledItemDelegate):
         tw = r.width() - (x - r.x()) - right_w - 44
         p.setPen(QColor(theme.TEXT))
         p.setFont(self.f_title)
-        p.drawText(QRectF(x, r.y(), tw, r.height()), Qt.AlignVCenter, _elide(it["title"], self.f_title, tw))
+        p.drawText(QRectF(x, r.y(), tw, r.height()), Qt.AlignVCenter, _elide(it.get("label", it["title"]), self.f_title, tw))
         p.setPen(QColor(theme.MUTED))
         p.setFont(self.f_sub)
         p.drawText(QRectF(r.right() - right_w - 40, r.y(), right_w, r.height()), Qt.AlignVCenter | Qt.AlignRight,

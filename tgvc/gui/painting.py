@@ -11,6 +11,8 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (QBrush, QColor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath,
                            QPen, QPixmap)
 
+from . import theme
+
 IMAGE_EXT = {"png", "jpg", "jpeg", "gif", "bmp", "webp", "ico", "tif", "tiff", "svg"}
 VIDEO_EXT = {"mp4", "mov", "avi", "mkv", "webm", "wmv", "m4v", "flv"}
 AUDIO_EXT = {"mp3", "wav", "flac", "ogg", "m4a", "aac", "wma"}
@@ -114,7 +116,7 @@ def paint_file_icon(p: QPainter, r: QRectF, name: str) -> None:
     sheet.lineTo(x, y + 6)
     sheet.quadTo(x, y, x + 6, y)
     p.setPen(Qt.NoPen)
-    p.setBrush(color if e == "PDF" else QColor("#2e2e31"))
+    p.setBrush(color if e == "PDF" else QColor(theme.FILE_SHEET))
     p.drawPath(sheet)
     corner = QPainterPath()
     corner.moveTo(x + w - fold, y)
@@ -122,7 +124,7 @@ def paint_file_icon(p: QPainter, r: QRectF, name: str) -> None:
     corner.quadTo(x + w - fold, y + fold, x + w - fold + 4, y + fold)
     corner.lineTo(x + w, y + fold)
     corner.closeSubpath()
-    p.setBrush(QColor(255, 255, 255, 70) if e == "PDF" else QColor("#404044"))
+    p.setBrush(QColor(255, 255, 255, 70) if e == "PDF" else QColor(theme.FILE_FOLD))
     p.drawPath(corner)
     f = QFont()
     f.setBold(True)
@@ -137,7 +139,7 @@ def paint_file_icon(p: QPainter, r: QRectF, name: str) -> None:
         p.drawRoundedRect(badge, 4, 4)
         p.setPen(QColor("white"))
         p.drawText(badge, Qt.AlignCenter, e)
-        p.setPen(QPen(QColor("#56565c"), max(1.5, size * 0.025), Qt.SolidLine, Qt.RoundCap))
+        p.setPen(QPen(QColor(theme.FILE_LINES), max(1.5, size * 0.025), Qt.SolidLine, Qt.RoundCap))
         for i in range(3):
             yy = y + h * (0.2 + i * 0.1)
             p.drawLine(QPointF(x + w * 0.18, yy), QPointF(x + w * (0.7 if i < 2 else 0.5), yy))
@@ -164,8 +166,9 @@ def _paint_video(p: QPainter, r: QRectF) -> None:
 
 # ---- иконки кнопок ------------------------------------------------------------------
 
-def icon(name: str, color: str = "#e4e4e4", size: int = 18) -> QIcon:
+def icon(name: str, color: str | None = None, size: int = 18) -> QIcon:
     """Простые линейные иконки для кнопок интерфейса."""
+    color = color or theme.TEXT
     ratio = 2
     pm = QPixmap(size * ratio, size * ratio)
     pm.setDevicePixelRatio(ratio)
@@ -318,6 +321,83 @@ def icon(name: str, color: str = "#e4e4e4", size: int = 18) -> QIcon:
         path.quadTo(QPointF(s * 0.5, s * 0.88), QPointF(s * 0.12, s * 0.5))
         p.drawPath(path)
         p.drawEllipse(QPointF(s / 2, s / 2), s * 0.11, s * 0.11)
+    elif name == "send":
+        path = QPainterPath(QPointF(s * 0.14, s * 0.48))
+        path.lineTo(s * 0.86, s * 0.18)
+        path.lineTo(s * 0.68, s * 0.84)
+        path.lineTo(s * 0.46, s * 0.6)
+        path.closeSubpath()
+        p.drawPath(path)
+        line(0.46, 0.6, 0.86, 0.18)
+    elif name == "palette":
+        path = QPainterPath(QPointF(s * 0.5, s * 0.15))
+        path.cubicTo(QPointF(s * 0.1, s * 0.15), QPointF(s * 0.1, s * 0.85), QPointF(s * 0.5, s * 0.85))
+        path.cubicTo(QPointF(s * 0.62, s * 0.85), QPointF(s * 0.6, s * 0.7), QPointF(s * 0.66, s * 0.66))
+        path.cubicTo(QPointF(s * 0.74, s * 0.6), QPointF(s * 0.88, s * 0.66), QPointF(s * 0.86, s * 0.48))
+        path.cubicTo(QPointF(s * 0.84, s * 0.26), QPointF(s * 0.68, s * 0.15), QPointF(s * 0.5, s * 0.15))
+        p.drawPath(path)
+        p.setBrush(QColor(color))
+        for qx, qy in ((0.34, 0.4), (0.5, 0.3), (0.66, 0.4), (0.34, 0.6)):
+            p.drawEllipse(QPointF(qx * s, qy * s), s * 0.04, s * 0.04)
+    elif name == "info":
+        p.drawEllipse(QPointF(s / 2, s / 2), s * 0.36, s * 0.36)
+        line(0.5, 0.46, 0.5, 0.7)
+        p.setBrush(QColor(color))
+        p.drawEllipse(QPointF(s * 0.5, s * 0.33), s * 0.02, s * 0.02)
+    elif name == "book":
+        path = QPainterPath(QPointF(s * 0.5, s * 0.3))
+        path.cubicTo(QPointF(s * 0.38, s * 0.22), QPointF(s * 0.24, s * 0.22), QPointF(s * 0.14, s * 0.26))
+        path.lineTo(s * 0.14, s * 0.78)
+        path.cubicTo(QPointF(s * 0.24, s * 0.74), QPointF(s * 0.38, s * 0.74), QPointF(s * 0.5, s * 0.82))
+        path.cubicTo(QPointF(s * 0.62, s * 0.74), QPointF(s * 0.76, s * 0.74), QPointF(s * 0.86, s * 0.78))
+        path.lineTo(s * 0.86, s * 0.26)
+        path.cubicTo(QPointF(s * 0.76, s * 0.22), QPointF(s * 0.62, s * 0.22), QPointF(s * 0.5, s * 0.3))
+        p.drawPath(path)
+        line(0.5, 0.3, 0.5, 0.82)
+    elif name == "github":
+        p.drawEllipse(QPointF(s / 2, s / 2), s * 0.36, s * 0.36)
+        path = QPainterPath(QPointF(s * 0.4, s * 0.85))
+        path.lineTo(s * 0.4, s * 0.68)
+        path.cubicTo(QPointF(s * 0.26, s * 0.64), QPointF(s * 0.26, s * 0.4), QPointF(s * 0.36, s * 0.36))
+        path.lineTo(s * 0.36, s * 0.26)
+        path.lineTo(s * 0.44, s * 0.32)
+        path.lineTo(s * 0.56, s * 0.32)
+        path.lineTo(s * 0.64, s * 0.26)
+        path.lineTo(s * 0.64, s * 0.36)
+        path.cubicTo(QPointF(s * 0.74, s * 0.4), QPointF(s * 0.74, s * 0.64), QPointF(s * 0.6, s * 0.68))
+        path.lineTo(s * 0.6, s * 0.85)
+        p.drawPath(path)
+    elif name == "warn":
+        path = QPainterPath(QPointF(s * 0.5, s * 0.16))
+        path.lineTo(s * 0.88, s * 0.82)
+        path.lineTo(s * 0.12, s * 0.82)
+        path.closeSubpath()
+        p.drawPath(path)
+        line(0.5, 0.42, 0.5, 0.6)
+        line(0.5, 0.7, 0.5, 0.71)
+    elif name == "external":
+        p.drawRoundedRect(QRectF(s * 0.18, s * 0.3, s * 0.52, s * 0.52), s * 0.06, s * 0.06)
+        line(0.5, 0.5, 0.84, 0.16)
+        line(0.6, 0.16, 0.84, 0.16)
+        line(0.84, 0.16, 0.84, 0.4)
+    elif name == "database":
+        p.drawEllipse(QRectF(s * 0.2, s * 0.14, s * 0.6, s * 0.2))
+        line(0.2, 0.24, 0.2, 0.76)
+        line(0.8, 0.24, 0.8, 0.76)
+        p.drawArc(QRectF(s * 0.2, s * 0.4, s * 0.6, s * 0.2), 180 * 16, 180 * 16)
+        p.drawArc(QRectF(s * 0.2, s * 0.66, s * 0.6, s * 0.2), 180 * 16, 180 * 16)
+    elif name == "trash":
+        line(0.18, 0.28, 0.82, 0.28)
+        line(0.4, 0.28, 0.42, 0.16)
+        line(0.42, 0.16, 0.58, 0.16)
+        line(0.58, 0.16, 0.6, 0.28)
+        path = QPainterPath(QPointF(s * 0.26, s * 0.28))
+        path.lineTo(s * 0.3, s * 0.84)
+        path.lineTo(s * 0.7, s * 0.84)
+        path.lineTo(s * 0.74, s * 0.28)
+        p.drawPath(path)
+        line(0.44, 0.42, 0.44, 0.7)
+        line(0.56, 0.42, 0.56, 0.7)
     elif name == "check":
         line(0.22, 0.52, 0.42, 0.72)
         line(0.42, 0.72, 0.8, 0.3)
