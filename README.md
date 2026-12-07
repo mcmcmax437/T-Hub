@@ -1,180 +1,180 @@
-# TGVC — контроль версий в «Избранном» Telegram
+<p align="center">
+  <img src="tgvc/gui/icon.png" width="128" alt="T-Hub logo">
+</p>
 
-Собственная система контроля версий (не Git), которая хранит проекты,
-историю и ветки в «Избранном» вашего аккаунта Telegram. Без каналов,
-групп и ботов — у каждого пользователя «Избранное» уже есть.
+<h1 align="center">T-Hub</h1>
 
-## Архитектура
+<p align="center">
+  <b>Version control for your files — stored in your own Telegram “Saved Messages”.</b><br>
+  No servers, no channels, no bots. Every Telegram user already has the storage.
+</p>
+
+<p align="center">
+  Windows · Python + Rust · Qt (PySide6) · English · Українська · Русский · Polski
+</p>
+
+---
+
+T-Hub is a standalone version control system (not Git) with a desktop app that feels like
+GitHub Desktop. It keeps your projects, their full history and branches in the
+**Saved Messages** chat of your Telegram account — storage you already have, on every device.
+
+You decide how the data is stored:
+
+- **Encrypted** (recommended) — files are packed, compressed and encrypted with AES-256-GCM
+  on your computer before upload. Neither Telegram nor anyone else can read them.
+- **Unencrypted** — every file appears in Saved Messages as a regular document with its real
+  name, so you can open or download it right in Telegram on any device.
+
+## Features
+
+- **Change tracking** — T-Hub notices edited, added and deleted files and offers to save and
+  send them in one click (“Save & send”), just like GitHub Desktop.
+- **Versions & history** — every saved version of every file; preview, compare (line diff
+  for text) and restore any of them.
+- **Branches & merging** — create, switch, merge and delete branches; three-way line merge
+  with conflict markers, binary conflicts kept side by side as `.theirs`.
+- **Resumable uploads** — what was already sent is saved every 30 seconds; after a dropped
+  connection (or pressing Stop in the upload queue) the next send continues where it left off.
+  Click the progress bar to see which files are still waiting.
+- **Auto-sync folders** — click the sync badge on a project card and every change in that folder
+  on your PC is saved and sent to Telegram automatically once the files stop changing.
+- **Delete file versions** — remove any old version of a file from the history (File versions →
+  Delete version); the history in Telegram is rewritten and other computers follow it on the next pull.
+- **Sync between computers** — push / pull / clone; download a whole project or just one
+  folder or file without history. Concurrent writes from two devices are detected.
+- **Drag & drop** — drop files or folders into the window: they go to the open folder, or
+  T-Hub offers to track the folder in place or create a new project.
+- **Large files** — files over 4 MB are split by content (FastCDC), so after an edit only
+  the changed chunks are uploaded. Identical content is stored once (SHA-256 addressing).
+- **Fast core in Rust** — parallel hashing, chunking, compression and encryption on all CPU
+  cores (see benchmarks below).
+- **Sign in with a QR code** or phone number, two-step verification supported.
+- **Dark / light theme**, four interface languages, button press animations, password
+  fields with a show / hide toggle.
+- **Command line** — every operation is also available as `tgvc <command>`.
+
+## Install (Windows)
+
+Download the latest release, unpack it anywhere and run `T-Hub.exe`. Python is not needed.
+
+On first start:
+
+1. Sign in to Telegram: scan the QR code (Telegram → Settings → Devices → Link Desktop Device)
+   or use your phone number.
+2. Choose whether to encrypt your data. With encryption you create a **T-Hub encryption
+   password** — keep it safe: without it the data cannot be recovered. You can change the
+   mode later in Settings; projects that were already sent keep their mode.
+
+Your session and key are stored locally in `%USERPROFILE%\.tgvc\`. Never share this folder.
+
+## How it works
+
+| Message in Saved Messages | What it holds |
+|---|---|
+| `#tgvc_key` | salt and a check value for the encryption password (the password never leaves your PC) |
+| `#tgvc_head` (one per project) | project state: branches, list of packs, version counter |
+| `#tgvc_pack` | packs of objects: file contents, folder trees, commits |
+| `#tgvc_file` (unencrypted projects) | a project file as a regular document |
+
+- Objects are addressed by the SHA-256 of their content.
+- In encrypted projects each object inside a pack is compressed (zstd) and encrypted
+  (AES-256-GCM) separately, so a single file can be fetched with a range request without
+  downloading the whole pack.
+- If a project changed on another device, `push` is rejected until you `pull`.
+
+Projects keep a local `.tgvc/` folder with settings, branches and an object cache.
+
+### Architecture
 
 ```
-Интерфейс (Qt / PySide6)            tgvc/gui/
-Логика: ветки, слияние, синхронизация (Python)   tgvc/*.py
-Быстрое ядро tgvc._core (Rust, PyO3)  rust/src/lib.rs
-  • параллельное хеширование файлов (SHA-256) на всех ядрах
-  • нарезка больших файлов по содержимому (FastCDC, куски 1–16 МБ)
-  • шифрование (AES-256-GCM) и сборка пакетов, расшифровка и проверка
-Telegram: Telethon + cryptg (ускоритель MTProto)
+Desktop app (Qt / PySide6)                       tgvc/gui/
+Logic: branches, merge, sync (Python)            tgvc/*.py
+Fast core tgvc._core (Rust, PyO3)                rust/src/lib.rs
+  • parallel SHA-256 hashing on all cores
+  • content-defined chunking of large files (FastCDC, 1–16 MB chunks)
+  • pack building, AES-256-GCM encryption, decryption and verification
+Telegram: Telethon + cryptg (MTProto accelerator)
 ```
 
-Замер на проекте из 5000 файлов + 1 файла 512 МБ (32 ядра):
+Benchmark — a project with 5,000 files plus one 512 MB file (32 cores):
 
-| Операция | Только Python | С Rust-ядром |
+| Operation | Pure Python | With Rust core |
 |---|---|---|
-| Первая проверка изменений | 42,6 с | 2,6 с |
-| Фиксация | 14,0 с | 3,9 с |
-| Сборка пакета 513 МБ | 26,0 с | 1,8 с |
+| First change scan | 42.6 s | 2.6 s |
+| Commit | 14.0 s | 3.9 s |
+| Building a 513 MB pack | 26.0 s | 1.8 s |
 
-## Установка для разработки
+## Command line
 
-Нужны Python 3.10+, Rust (https://rustup.rs) и Visual Studio Build Tools (C++).
+```powershell
+cd D:\MyProject
+tgvc init                      # create a project (name = folder name)
+tgvc status                    # what changed
+tgvc diff                      # line-by-line changes
+tgvc commit -m "First version" # save a version (the whole folder, no staging area)
+tgvc push                      # send to Saved Messages
+tgvc log --oneline             # history
+```
+
+On another computer:
+
+```powershell
+tgvc projects                         # projects in Saved Messages
+tgvc clone MyProject                  # download a project
+tgvc pull                             # get new changes
+tgvc get MyProject src/app -o .\out   # download only a folder, without history
+```
+
+Branches: `tgvc checkout -b feature`, `tgvc merge feature`, `tgvc branch`.
+Auto-save: `tgvc watch --push`. Files to skip go into `.tgvcignore` (same syntax as `.gitignore`).
+
+## Building from source
+
+Requirements: Python 3.10+, Rust (https://rustup.rs) and Visual Studio Build Tools (C++).
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install maturin
 $env:VIRTUAL_ENV = "$PWD\.venv"; .\.venv\Scripts\maturin.exe develop --release
+.\.venv\Scripts\tgvc-gui.exe          # run the desktop app
 ```
 
-`maturin develop` компилирует Rust-ядро и ставит пакет в окружение (повторите
-после изменений в `rust/`). Команда `tgvc` доступна в `.venv\Scripts\tgvc.exe`.
-
-## Приложение (графический интерфейс)
-
-Сборка в самостоятельный `.exe` (Python на компьютере пользователя не нужен):
+Build the standalone app into `dist\T-Hub\`:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File packaging\build_exe.ps1
 ```
 
-Перед сборкой закройте запущенное приложение. Скрипт встраивает в сборку
-api_id/api_hash приложения из `packaging\api_credentials.json` (файл не хранится
-в Git; если его нет, он создаётся из `%USERPROFILE%\.tgvc\config.json`).
-Поэтому пользователям не нужно ничего регистрировать: они входят по QR-коду
-(Telegram → Настройки → Устройства → Подключить устройство) или по номеру телефона.
+The build embeds the app's Telegram `api_id` / `api_hash` from `packaging\api_credentials.json`
+(not stored in Git; get your own at https://my.telegram.org → API development tools), makes the
+icon from `packaging\logo.png`, and copies the licenses of all bundled components into
+`dist\T-Hub\licenses\`. App log: `%USERPROFILE%\.tgvc\tgvc-gui.log`.
 
-Результат — папка `dist\TGVC\` (около 130 МБ, внутри `TGVC.exe` и библиотеки Qt).
-Запускается `dist\TGVC\TGVC.exe`; папку целиком можно переносить на другой
-компьютер. Журнал ошибок приложения: `%USERPROFILE%\.tgvc\tgvc-gui.log`.
-
-Во время разработки можно запускать без сборки:
-
-```powershell
-.\.venv\Scripts\tgvc-gui.exe
-```
-
-Нативное приложение на Qt (PySide6), без браузера внутри. Вход в Telegram
-и создание пароля шифрования выполняются в самом приложении. Что есть в окне:
-
-- **Проекты на компьютере** — список слева; кнопки «Создать…» и «Открыть…».
-- **Изменения** — какие файлы изменены, построчная разница, поле описания и
-  кнопка «Зафиксировать» (с галочкой «Сразу отправить в Telegram»).
-- **История** — коммиты, изменённые файлы каждого коммита и их разница,
-  «Открыть эту версию», «Новая ветка отсюда».
-- **Файлы** — дерево проекта с размерами.
-- **Ветки** — выпадающий список (☁ — ветки, которые есть только в Telegram),
-  меню создания, слияния и удаления.
-- **Получить / Отправить / Синхронизировать** — обмен с «Избранным».
-- **Проекты в Telegram** — всё, что лежит в «Избранном»: скачать проект целиком
-  или только папку/файл.
-
-Все операции с сетью выполняются в фоновом потоке — окно не зависает,
-прогресс загрузки виден внизу.
-
-## Первый вход
-
-1. Откройте https://my.telegram.org → **API development tools**, создайте
-   приложение и возьмите `api_id` и `api_hash`.
-2. Выполните `tgvc login` — программа спросит `api_id`, `api_hash`, номер
-   телефона, код из Telegram и (если включён) облачный пароль 2FA.
-3. Придумайте **пароль шифрования TGVC**. Им шифруются все данные перед
-   отправкой. Без него данные восстановить невозможно. На другом компьютере
-   после `tgvc login` введите тот же пароль.
-
-Сессия и ключ хранятся в `%USERPROFILE%\.tgvc\` — не передавайте эту папку
-другим людям.
-
-## Работа с проектом
-
-```powershell
-cd D:\MyProject
-tgvc init                      # создать проект (имя = имя папки)
-tgvc status                    # что изменилось
-tgvc diff                      # построчные изменения
-tgvc commit -m "Первая версия" # зафиксировать версию
-tgvc push                      # отправить в «Избранное»
-tgvc log --oneline             # история
-```
-
-На другом компьютере:
-
-```powershell
-tgvc projects                  # список проектов в «Избранном»
-tgvc clone MyProject           # скачать проект целиком
-tgvc pull                      # получить новые изменения
-tgvc get MyProject src/app -o .\out   # скачать только папку (без истории)
-```
-
-Ветки:
-
-```powershell
-tgvc checkout -b feature       # создать ветку и перейти в неё
-tgvc push                      # отправить ветку
-tgvc checkout main
-tgvc merge feature             # слить ветку
-tgvc branch                    # список веток (локальные и telegram/*)
-tgvc checkout 615337ff65       # посмотреть старую версию
-```
-
-Автосохранение: `tgvc watch --push` фиксирует и отправляет изменения
-автоматически.
-
-Файлы, которые не нужно хранить, перечислите в `.tgvcignore`
-(как `.gitignore`: `node_modules/`, `*.log`).
-
-> В TGVC нет «индекса», как в Git: `commit` фиксирует всю папку целиком,
-> включая новые файлы.
-
-## Как это устроено
-
-| Что | Где |
-|---|---|
-| Сообщение `#tgvc_key` | соль и проверочный шифротекст (пароль в Telegram не попадает) |
-| Сообщение `#tgvc_head` на проект | зашифрованное состояние: ветки, список пакетов, версия |
-| Сообщения `#tgvc_pack` | пакеты с объектами: файлы, деревья папок, коммиты |
-
-- **Объекты адресуются по SHA-256 содержимого**: одинаковые файлы хранятся один раз.
-- **Файлы больше 4 МБ режутся на куски**: при изменении большого файла
-  отправляются только изменённые куски.
-- **Каждый объект в пакете сжат (zstd) и зашифрован (AES-256-GCM) отдельно**,
-  поэтому программа может скачать один файл из пакета range-запросом, не
-  скачивая весь пакет.
-- **Защита от одновременной записи**: если проект изменили с другого устройства,
-  `push` отклоняется с просьбой сделать `pull`.
-- **Слияние трёхстороннее**, построчное для текстов. Конфликты помечаются
-  маркерами `<<<<<<<` / `=======` / `>>>>>>>`; у бинарных файлов чужая
-  версия сохраняется рядом как `.theirs`.
-
-Локально проект хранит служебную папку `.tgvc/` (настройки, ветки, кеш объектов).
-
-## Ограничения
-
-- Служебные сообщения видны в «Избранном». **Не удаляйте сообщения
-  `#tgvc_*`**: без них часть истории будет потеряна.
-- Telegram ограничивает частоту запросов. При большом объёме программа
-  сама ждёт, сколько потребует сервер.
-- Telegram не даёт гарантий хранения. Держите важные проекты ещё где-то.
-
-## Тесты
+Tests (run against a local imitation of Saved Messages):
 
 ```powershell
 .\.venv\Scripts\python.exe tests\test_e2e.py
+.\.venv\Scripts\python.exe tests\test_plain.py
+.\.venv\Scripts\python.exe tests\test_resume.py
+.\.venv\Scripts\python.exe tests\test_delete_version.py
 ```
 
-Тест прогоняет весь цикл на локальной имитации «Избранного»
-(`TGVC_REMOTE=local:<папка>`): push, clone, слияние, конфликт, ветки,
-частичное скачивание, большие файлы, неверный пароль, отсутствие
-незашифрованных данных.
+## Limitations
 
-## Дальше
+- Service messages are visible in Saved Messages. **Do not delete `#tgvc_*` messages** —
+  part of the history would be lost.
+- Telegram rate-limits requests; with large uploads T-Hub waits as long as the server asks.
+- Telegram gives no storage guarantees. Keep important projects backed up elsewhere too.
+- Unencrypted projects send each file as a separate message, which is slower for projects
+  with thousands of small files.
 
-- Десктоп-приложение (список проектов, дерево файлов, история, ветки, синхронизация одной кнопкой).
-- Удаление веток в Telegram, теги, сборка мусора (`gc`) для старых пакетов.
+## License
+
+T-Hub is released under the [MIT License](LICENSE).
+It bundles open-source components (Qt / PySide6 under LGPL-3.0, Telethon, cryptography,
+Rust crates and others) — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and
+[LICENSES/](LICENSES).
+
+T-Hub is an independent project. It uses the Telegram API but is not affiliated with,
+endorsed or sponsored by Telegram. Telegram is a trademark of Telegram FZ-LLC.

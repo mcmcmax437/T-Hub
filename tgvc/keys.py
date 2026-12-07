@@ -58,7 +58,7 @@ def create_key(remote: Remote, account_id, password: str) -> Cipher:
         f"{TAG} {TAG_KEY}\n"
         f"salt: {salt.hex()}\n"
         f"check: {check.hex()}\n"
-        "Служебное сообщение TGVC (ключ шифрования). Не удаляйте его."
+        "Служебное сообщение T-Hub (ключ шифрования). Не удаляйте его."
     )
     return _save(account_id, salt, key)
 
@@ -70,7 +70,7 @@ def setup_key(remote: Remote, account_id) -> Cipher:
     if record:
         for _ in range(3):
             try:
-                return unlock_key(record, account_id, _ask("Пароль шифрования TGVC: "))
+                return unlock_key(record, account_id, _ask("Пароль шифрования T-Hub: "))
             except TGVCError:
                 if from_env:
                     raise TGVCError("Неверный пароль в TGVC_PASSWORD.")

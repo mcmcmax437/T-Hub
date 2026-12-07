@@ -54,14 +54,14 @@ class Repo:
         for cand in [p, *p.parents]:
             if (cand / DIRNAME / "config.json").exists():
                 return cls(cand)
-        raise TGVCError("Это не проект TGVC (папка .tgvc не найдена). Выполните tgvc init или tgvc clone.")
+        raise TGVCError("Это не проект T-Hub (папка .tgvc не найдена). Выполните tgvc init или tgvc clone.")
 
     @classmethod
     def create(cls, root: Path, name: str, project_id: str | None = None,
                head_msg: int | None = None, branch: str = "main") -> "Repo":
         root = Path(root).resolve()
         if (root / DIRNAME).exists():
-            raise TGVCError(f"В {root} уже есть проект TGVC.")
+            raise TGVCError(f"В {root} уже есть проект T-Hub.")
         root.mkdir(parents=True, exist_ok=True)
         (root / DIRNAME / "objects").mkdir(parents=True)
         config.write_json(root / DIRNAME / "config.json", {
@@ -75,7 +75,7 @@ class Repo:
         config.write_json(root / DIRNAME / "refs.json", {"heads": {}, "remote": {}})
         if not (root / IGNORE_FILE).exists() and project_id is None:
             (root / IGNORE_FILE).write_text(
-                "# Шаблоны файлов, которые TGVC не отслеживает (как .gitignore)\n"
+                "# Шаблоны файлов, которые T-Hub не отслеживает (как .gitignore)\n"
                 "# node_modules/\n# *.log\n", "utf-8")
         return cls(root)
 
@@ -339,6 +339,92 @@ class Repo:
             if prev is None or prev[0] != cur[0]:
                 out.append((cid, c, cur[0], cur[1]))
         return out
+
+    def delete_file_version(self, path: str, oid: str) -> int:
+        """Удаляет версию файла из истории всех локальных веток. Возвращает число переписанных версий.
+
+        В каждой версии проекта, где файл path имел содержимое oid, файл получает содержимое из
+        предыдущей версии (или исчезает, если это была первая). Идентификаторы версий после
+        этого меняются, поэтому затем нужна отправка с перезаписью (sync.push(force=True)).
+        Текущую версию файла удалить нельзя — иначе она сразу вернулась бы как изменение.
+        """
+        head_entry = self.head_flat().get(path)
+        if head_entry and head_entry[0] == oid:
+            raise TGVCError("Это текущая версия файла. Сначала восстановите другую версию или измените файл.")
+        disk = self.hash_worktree(write=False).get(path)
+        if disk and disk[0] == oid:
+            raise TGVCError("Эта версия сейчас лежит в папке проекта. Сначала сохраните или измените файл.")
+        if self.cfg.get("merge_head"):
+            raise TGVCError("Предыдущее слияние не завершено: разрешите конфликты и сделайте commit.")
+
+        tips = [c for c in list(self.refs["heads"].values()) + [self.cfg.get("detached")] if c]
+        # все версии в порядке «родители раньше детей»
+        order: list[str] = []
+        done: set[str] = set()
+        for tip in tips:
+            work = [(tip, False)]
+            while work:
+                cid, expanded = work.pop()
+                if cid in done or not self.store.has(cid):
+                    continue
+                if expanded:
+                    done.add(cid)
+                    order.append(cid)
+                else:
+                    work.append((cid, True))
+                    work.extend((p, False) for p in self.read_commit(cid)["parents"] if p not in done)
+
+        new_id: dict[str, str] = {}
+        changed = 0
+        for cid in order:
+            c = self.read_commit(cid)
+            parents = [new_id.get(p, p) for p in c["parents"]]
+            tree = c["tree"]
+            cur = self.entry_at(tree, path)
+            if cur is not None and cur[0] == oid:
+                flat = self.store.flatten(tree)
+                prev = self.entry_at(self.store.commit_tree(parents[0]), path) if parents else None
+                if prev is not None and prev[0] != oid:
+                    flat[path] = prev
+                else:
+                    flat.pop(path, None)
+                tree = self.store.write_tree(flat)
+                changed += 1
+            if tree == c["tree"] and parents == c["parents"]:
+                continue
+            new_id[cid] = self.store.put(COMMIT, dumps({**c, "tree": tree, "parents": parents}))
+        if not changed:
+            return 0
+        for br, tip in list(self.refs["heads"].items()):
+            self.refs["heads"][br] = new_id.get(tip, tip)
+        if self.cfg.get("detached"):
+            self.cfg["detached"] = new_id.get(self.cfg["detached"], self.cfg["detached"])
+        self.save()
+        return changed
+
+    def references(self, oid: str) -> bool:
+        """Есть ли объект (файл или кусок) хоть в одной версии локальных веток."""
+        tips = [c for c in list(self.refs["heads"].values()) + [self.cfg.get("detached")] if c]
+        commits, trees, stack = set(), set(), list(tips)
+        while stack:
+            cid = stack.pop()
+            if cid in commits or not self.store.has(cid):
+                continue
+            commits.add(cid)
+            c = self.read_commit(cid)
+            stack.extend(c["parents"])
+            tstack = [c["tree"]]
+            while tstack:
+                tid = tstack.pop()
+                if tid in trees:
+                    continue
+                trees.add(tid)
+                for _name, kind, cid2, _size in self.store.get_json(tid, TREE):
+                    if cid2 == oid:
+                        return True
+                    if kind == "d":
+                        tstack.append(cid2)
+        return False
 
     def commit_changes(self, cid: str) -> list[tuple[str, str, str | None, str | None]]:
         """Изменения коммита относительно первого родителя: [(A|M|D, путь, старый id, новый id)]."""

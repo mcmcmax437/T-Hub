@@ -2,7 +2,7 @@
 name = "tgvc_core"
 version = "0.1.0"
 edition = "2021"
-description = "Быстрое ядро TGVC: параллельное хеширование, FastCDC, сжатие и шифрование пакетов"
+description = "Fast core of T-Hub: parallel hashing, FastCDC chunking, compression and encryption of packs"
 license = "MIT"
 publish = false
 

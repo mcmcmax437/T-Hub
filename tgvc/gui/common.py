@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QLineEdit, QPlainTextEdit
 from ..i18n import tr, tr_msg
 from ..merge import is_text
 
-APP_NAME = "TGVC"
+APP_NAME = "T-Hub"
 MAX_DIFF_BYTES = 3 * 1024 * 1024
 
 

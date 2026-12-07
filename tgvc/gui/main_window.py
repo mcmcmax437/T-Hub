@@ -22,8 +22,12 @@ from .settings_page import SettingsPage, default_projects_dir
 from .cards import CardView
 from .common import APP_NAME, friendly_error
 from .effects import DropOverlay
+from .upload_queue import UploadQueuePopup, summary
+from .ads import AdBanner, ProDialog, run_bg
+from .. import monetization
 from .painting import icon
 from .versions import auto_push
+from . import autosync
 
 ICON_PATH = os.path.join(os.path.dirname(__file__), "icon.png")
 
@@ -111,6 +115,16 @@ def safe_folder_name(name: str) -> str:
     return re.sub(r'[<>:"/\\|?*]+', "_", name).strip(" .") or "Project"
 
 
+class _ClickFrame(QFrame):
+    """Рамка, которая сообщает о щелчке (блок прогресса внизу боковой панели)."""
+    clicked = Signal()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.clicked.emit()
+        super().mouseReleaseEvent(e)
+
+
 class DropFilter(QObject):
     """Ловит перетаскивание файлов над любым местом главного окна (включая поля ввода и списки)."""
 
@@ -179,6 +193,11 @@ class MainWindow(QMainWindow):
         self.settings.projects_changed.connect(self.reload_projects)
         self.settings.view_changed.connect(lambda: self.browser.refresh_view())
         self._startup_synced = False
+        # автосинхронизация папок, отмеченных значком на карточке
+        self.autosync = autosync.AutoSync(worker, self)
+        self.autosync.synced.connect(self._on_autosynced)
+        self.autosync.failed.connect(self._on_autosync_failed)
+        self._autosync_errors: dict[str, str] = {}
         self.pages.addWidget(self.settings)
         root.addWidget(self.pages, 1)
 
@@ -191,6 +210,9 @@ class MainWindow(QMainWindow):
 
         worker.bridge.busy.connect(self._on_busy)
         worker.bridge.progress.connect(self._on_progress)
+        worker.bridge.queue.connect(self._on_queue)
+        self._queue: dict | None = None
+        self._queue_popup = None
         self._msg_timer = QTimer(self)
         self._msg_timer.setSingleShot(True)
         self._msg_timer.timeout.connect(lambda: self.msg_label.setText(""))
@@ -266,17 +288,34 @@ class MainWindow(QMainWindow):
         sl.addLayout(acc)
         sl.addStretch(1)
 
+        # лёгкий рекламный баннер (скрыт у пользователей T-Hub Pro)
+        self.ad = AdBanner()
+        self.ad.pro_requested.connect(self.show_pro)
+        self.ad.refresh_visibility()
+        sl.addWidget(self.ad)
+        sl.addSpacing(6)
         self.msg_label = _label("", "muted")
         self.msg_label.setWordWrap(True)
         sl.addWidget(self.msg_label)
+        # полоса прогресса; во время отправки по клику — список оставшихся файлов
+        self.upload_box = _ClickFrame()
+        self.upload_box.setObjectName("uploadBox")
+        self.upload_box.clicked.connect(self._show_queue)
+        ub = QVBoxLayout(self.upload_box)
+        ub.setContentsMargins(6, 4, 6, 6)
+        ub.setSpacing(3)
         self.busy_label = _label("", "muted")
         self.busy_label.setWordWrap(True)
-        sl.addWidget(self.busy_label)
+        ub.addWidget(self.busy_label)
+        self.queue_label = _label("", "queueLink")
+        self.queue_label.hide()
+        ub.addWidget(self.queue_label)
         self.progress = QProgressBar()
         self.progress.setFixedHeight(6)
         self.progress.setTextVisible(False)
         self.progress.hide()
-        sl.addWidget(self.progress)
+        ub.addWidget(self.progress)
+        sl.addWidget(self.upload_box)
         return side
 
     def set_account(self, name: str, connected: bool | None = True, username: str | None = None):
@@ -327,6 +366,7 @@ class MainWindow(QMainWindow):
         elif not busy:
             self.busy_label.setText("")
             self.progress.hide()
+            self._on_queue(None)
 
     def _on_progress(self, label: str, cur: int, total: int):
         if total:
@@ -334,6 +374,47 @@ class MainWindow(QMainWindow):
             self.progress.setRange(0, 1000)
             self.progress.setValue(int(cur * 1000 / total))
             self.busy_label.setText(f"{tr_msg(label)}: {cur * 100 // total}%  ·  {cur / 1048576:.1f} / {total / 1048576:.1f} {tr('МБ')}")
+
+    def show_pro(self):
+        d = ProDialog(self)
+        d.activated.connect(self.pro_changed)
+        d.exec()
+
+    def pro_changed(self):
+        self.ad.refresh_visibility()
+        self.settings.update_pro()
+
+    def check_license(self):
+        """Раз в 3 дня перепроверить ключ Pro (без сети ничего не меняется)."""
+        if monetization.needs_revalidation():
+            run_bg(monetization.revalidate, lambda _res, _err: self.pro_changed())
+
+    def _on_queue(self, status: dict | None):
+        """Очередь отправки из sync.push: «Файлы: 12 из 177 · осталось 165 ›»."""
+        if status is not None and status["done"] >= status["total"]:
+            status = None
+        self._queue = status
+        clickable = status is not None
+        self.upload_box.setProperty("clickable", clickable)
+        self.upload_box.setCursor(Qt.PointingHandCursor if clickable else Qt.ArrowCursor)
+        self.upload_box.setToolTip(tr("Показать оставшиеся файлы") if clickable else "")
+        self.upload_box.style().unpolish(self.upload_box)
+        self.upload_box.style().polish(self.upload_box)
+        if status is None:
+            self.queue_label.hide()
+        else:
+            self.queue_label.setText(summary(status) + "  ›")
+            self.queue_label.show()
+        if self._queue_popup is not None and self._queue_popup.isVisible():
+            self._queue_popup.set_status(status)
+
+    def _show_queue(self):
+        if self._queue is None:
+            return
+        if self._queue_popup is None:
+            self._queue_popup = UploadQueuePopup(self)
+        self._queue_popup.set_status(self._queue)
+        self._queue_popup.show_above(self.upload_box)
 
     def _nav(self, i: int):
         if i == 2:
@@ -392,6 +473,8 @@ class MainWindow(QMainWindow):
         self.projects.setFixedHeight(158)
         self.projects.clicked.connect(self._project_clicked)
         self.projects.delegate.menu_requested.connect(self._project_menu)
+        self.projects.delegate.sync_toggled.connect(
+            lambda idx: self._toggle_autosync(idx.data(Qt.UserRole + 1)["path"]))
         lay.addWidget(self.projects)
         self.no_projects = _label("", "muted")
         self.no_projects.hide()
@@ -425,6 +508,7 @@ class MainWindow(QMainWindow):
     def reload_projects(self):
         cfg = config.load_config()
         favs = set(cfg.get("favorites", []))
+        auto = set(cfg.get("autosync", []))
         q = self.search.text().strip().lower()
         items, local_ids = [], set()
         paths = config.known_projects()
@@ -443,7 +527,7 @@ class MainWindow(QMainWindow):
             sub = files_word(info["files"]) + (f"  ·  {folders_word(info['folders'])}" if info["folders"] else "")
             items.append({"kind": "project", "title": info["name"], "subtitle": sub, "path": path,
                           "color": project_color(path), "favorite": path in favs, "accent_select": True,
-                          "tooltip": path})
+                          "autosync": path in auto, "tooltip": path})
         if cfg.get("show_cloud", True) and not self.favorites_mode:
             for p in self.cloud_projects:
                 if p["id"] in local_ids or (q and q not in p["name"].lower()):
@@ -504,6 +588,10 @@ class MainWindow(QMainWindow):
             m.addAction(tr("Открыть в проводнике"), lambda: os.startfile(path))
             m.addAction(tr("Убрать из избранного") if it["favorite"] else tr("Добавить в избранное"),
                         lambda: self._toggle_favorite(path))
+            a = m.addAction(icon("sync", theme.TEXT, 16), tr("Автосинхронизация с Telegram"),
+                            lambda: self._toggle_autosync(path))
+            a.setCheckable(True)
+            a.setChecked(bool(it.get("autosync")))
             colors = m.addMenu(tr("Цвет папки"))
             for c in theme.FOLDER_COLORS:
                 a = colors.addAction(icon("folder", c, 16), "", lambda c=c: self._set_color(path, c))
@@ -519,6 +607,31 @@ class MainWindow(QMainWindow):
         config.save_config(cfg)
         self.reload_projects()
 
+    def _toggle_autosync(self, path):
+        on = not autosync.is_enabled(path)
+        autosync.set_enabled(path, on)
+        self._autosync_errors.pop(path, None)
+        self.reload_projects()
+        name = project_info(path)["name"]
+        self.show_message(tr("Автосинхронизация «{name}» включена: изменения в папке будут сами сохраняться "
+                             "и отправляться в Telegram.", name=name) if on else
+                          tr("Автосинхронизация «{name}» выключена.", name=name))
+        if on:
+            QTimer.singleShot(300, self.autosync.tick)
+
+    def _on_autosynced(self, path, text):
+        self._autosync_errors.pop(path, None)
+        self.show_message(text)
+        if path == self.current:
+            self.browser.refresh()
+        self.reload_projects()
+
+    def _on_autosync_failed(self, path, text):
+        if self._autosync_errors.get(path) == text:
+            return  # одна и та же ошибка — не повторяем каждую минуту
+        self._autosync_errors[path] = text
+        self.show_message(tr("Автосинхронизация «{name}»: {error}", name=project_info(path)["name"], error=text), 15000)
+
     def _set_color(self, path, color):
         cfg = config.load_config()
         cfg.setdefault("project_colors", {})[path] = color
@@ -533,6 +646,7 @@ class MainWindow(QMainWindow):
         if r != QMessageBox.Yes:
             return
         config.forget_project(path)
+        autosync.set_enabled(path, False)
         if path == self.current:
             self.current = None
             self.content.setCurrentIndex(0)
@@ -623,7 +737,7 @@ class MainWindow(QMainWindow):
             self.drop_overlay.show_text(
                 tr("Отпустите, чтобы загрузить"),
                 tr("Копии файлов попадут в «{place}» и сохранятся как новая версия. "
-                   "Дальше TGVC отслеживает именно эти копии.", place=self.browser.drop_target()))
+                   "Дальше T-Hub отслеживает именно эти копии.", place=self.browser.drop_target()))
         else:
             self.drop_overlay.show_text(
                 tr("Отпустите, чтобы создать проект"),
@@ -646,7 +760,7 @@ class MainWindow(QMainWindow):
             self._show_projects_page()
             self.browser.upload(paths)
             return
-        if len(paths) == 1 and (Path(paths[0]) / DIRNAME).is_dir():  # перетащили сам проект TGVC
+        if len(paths) == 1 and (Path(paths[0]) / DIRNAME).is_dir():  # перетащили сам проект T-Hub
             config.remember_project(paths[0])
             self._show_projects_page()
             self.open_project(paths[0])
@@ -666,7 +780,7 @@ class MainWindow(QMainWindow):
                                     "или добавьте их в существующий."))
         if single_dir:
             d.setMaximumWidth(820)  # четыре кнопки не помещаются в стандартную ширину
-            d.add_text(tr("«Отслеживать папку» — TGVC будет следить за изменениями прямо в этой папке, "
+            d.add_text(tr("«Отслеживать папку» — T-Hub будет следить за изменениями прямо в этой папке, "
                           "как GitHub Desktop. «Скопировать в проект» — создаст отдельную копию."))
         names = "\n".join("• " + Path(p).name + ("/" if Path(p).is_dir() else "") for p in paths[:8])
         if len(paths) > 8:

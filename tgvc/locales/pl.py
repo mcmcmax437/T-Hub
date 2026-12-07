@@ -381,17 +381,17 @@ T = {
     'Есть несохранённые изменения': 'Są niezapisane zmiany',
     'Сохранить и отправить': 'Zapisz i wyślij',
     'Изменено: {files}': 'Zmieniono: {files}',
-    'Копии файлов попадут в «{place}» и сохранятся как новая версия. Дальше TGVC отслеживает именно эти копии.': 'Kopie plików trafią do „{place}” i zostaną zapisane jako nowa wersja. Od tej chwili TGVC śledzi właśnie te kopie.',
-    '«Отслеживать папку» — TGVC будет следить за изменениями прямо в этой папке, как GitHub Desktop. «Скопировать в проект» — создаст отдельную копию.': '„Śledź folder” — TGVC będzie śledzić zmiany bezpośrednio w tym folderze, jak GitHub Desktop. „Kopiuj do projektu” — utworzy osobną kopię.',
+    'Копии файлов попадут в «{place}» и сохранятся как новая версия. Дальше T-Hub отслеживает именно эти копии.': 'Kopie plików trafią do „{place}” i zostaną zapisane jako nowa wersja. Od tej chwili T-Hub śledzi właśnie te kopie.',
+    '«Отслеживать папку» — T-Hub будет следить за изменениями прямо в этой папке, как GitHub Desktop. «Скопировать в проект» — создаст отдельную копию.': '„Śledź folder” — T-Hub będzie śledzić zmiany bezpośrednio w tym folderze, jak GitHub Desktop. „Kopiuj do projektu” — utworzy osobną kopię.',
     'Скопировать в проект': 'Kopiuj do projektu',
     'Отслеживать папку': 'Śledź folder',
     'Папка «{name}» теперь отслеживается.': 'Folder „{name}” jest teraz śledzony.',
     'Первая версия отправлена в Telegram.': 'Pierwszą wersję wysłano do Telegrama.',
 
     # ---- сообщения ядра ----
-    "Это не проект TGVC (папка .tgvc не найдена). Выполните tgvc init или tgvc clone.":
-        "To nie jest projekt TGVC (brak folderu .tgvc). Uruchom tgvc init lub tgvc clone.",
-    "В {path} уже есть проект TGVC.": "W {path} jest już projekt TGVC.",
+    "Это не проект T-Hub (папка .tgvc не найдена). Выполните tgvc init или tgvc clone.":
+        "To nie jest projekt T-Hub (brak folderu .tgvc). Uruchom tgvc init lub tgvc clone.",
+    "В {path} уже есть проект T-Hub.": "W {path} jest już projekt T-Hub.",
     "Префикс {name} неоднозначен.": "Prefiks {name} jest niejednoznaczny.",
     "Не найдена ветка или коммит: {name}": "Nie znaleziono gałęzi ani wersji: {name}",
     "Есть незафиксированные изменения. Сделайте commit или используйте --force.":
@@ -417,9 +417,9 @@ T = {
     "Несколько проектов с именем «{name}». Укажите id: {ids}": "Kilka projektów ma nazwę „{name}”. Podaj id: {ids}",
     "Сообщение проекта в «Избранном» не найдено — возможно, оно удалено.":
         "Nie znaleziono wiadomości projektu w Zapisanych — mogła zostać usunięta.",
-    "Проект зашифрован другим ключом (другой пароль TGVC).": "Projekt jest zaszyfrowany innym kluczem (inne hasło TGVC).",
+    "Проект зашифрован другим ключом (другой пароль T-Hub).": "Projekt jest zaszyfrowany innym kluczem (inne hasło T-Hub).",
     "Сообщение-голова принадлежит другому проекту.": "Wiadomość główna należy do innego projektu.",
-    "Проект создан более новой версией TGVC. Обновите программу.": "Projekt utworzono nowszą wersją TGVC. Zaktualizuj aplikację.",
+    "Проект создан более новой версией T-Hub. Обновите программу.": "Projekt utworzono nowszą wersją T-Hub. Zaktualizuj aplikację.",
     "Сообщение проекта в «Избранном» удалено.": "Wiadomość projektu w Zapisanych została usunięta.",
     "Проект в Telegram изменился с другого устройства. Выполните tgvc pull и повторите push.":
         "Projekt w Telegramie zmieniono z innego urządzenia. Pobierz nowe wersje z Telegrama i wyślij ponownie.",
@@ -485,8 +485,8 @@ T = {
         'Szyfruj nowe projekty',
     'Выключите, чтобы файлы были видны в «Избранном» как обычные документы. Уже отправленные проекты сохраняют свой режим.':
         'Wyłącz, aby pliki były widoczne w „Zapisanych wiadomościach” jako zwykłe dokumenty. Wysłane już projekty zachowują swój tryb.',
-    'Проект «{name}» зашифрован. Чтобы открыть его, включите шифрование в настройках и введите пароль TGVC.':
-        'Projekt „{name}” jest zaszyfrowany. Aby go otworzyć, włącz szyfrowanie w ustawieniach i wpisz hasło TGVC.',
+    'Проект «{name}» зашифрован. Чтобы открыть его, включите шифрование в настройках и введите пароль T-Hub.':
+        'Projekt „{name}” jest zaszyfrowany. Aby go otworzyć, włącz szyfrowanie w ustawieniach i wpisz hasło T-Hub.',
     'Для большого файла нужно локальное хранилище.':
         'Duży plik wymaga lokalnego magazynu.',
     'Файл {id} в «Избранном» изменён или повреждён.':
@@ -495,4 +495,148 @@ T = {
         'wysyłanie pliku {name}',
     'скачивание файла':
         'pobieranie pliku',
+
+    # ---- очередь отправки, реклама и Pro ----
+    'Pro активен навсегда. Спасибо за поддержку!':
+        'Pro aktywny na zawsze. Dziękujemy za wsparcie!',
+    'Реклама':
+        'Reklama',
+    'Скрыть до перезапуска':
+        'Ukryj do ponownego uruchomienia',
+    'T-Hub Pro — без рекламы':
+        'T-Hub Pro — bez reklam',
+    'Уже купили? Введите ключ из письма:':
+        'Już kupione? Wpisz klucz z e-maila:',
+    'Активировать':
+        'Aktywuj',
+    'Pro активен до {date}. Спасибо за поддержку!':
+        'Pro aktywny do {date}. Dziękujemy za wsparcie!',
+    'Проверка ключа…':
+        'Sprawdzanie klucza…',
+    'Поддержите разработку и уберите рекламу. Все функции T-Hub остаются бесплатными — Pro только отключает баннеры.':
+        'Wesprzyj rozwój i usuń reklamy. Wszystkie funkcje T-Hub pozostają darmowe — Pro tylko wyłącza banery.',
+    'Подписка':
+        'Subskrypcja',
+    'Навсегда':
+        'Na zawsze',
+    'Оплата скоро будет доступна.':
+        'Płatność będzie wkrótce dostępna.',
+    'Оплата скоро будет доступна':
+        'Płatność będzie wkrótce dostępna',
+    'Убрать рекламу':
+        'Usuń reklamy',
+    'Убрать рекламу…':
+        'Usuń reklamy…',
+    'Показать оставшиеся файлы':
+        'Pokaż pozostałe pliki',
+    'Без рекламы — подписка или разовая покупка':
+        'Bez reklam — subskrypcja lub jednorazowy zakup',
+    'Отвязать от компьютера':
+        'Odłącz od tego komputera',
+    'Бесплатная версия: в боковой панели показывается небольшой баннер.':
+        'Wersja darmowa: na pasku bocznym wyświetlany jest mały baner.',
+    'Подробнее':
+        'Szczegóły',
+    'Отвязать ключ?':
+        'Odłączyć klucz?',
+    'Ключ освободится, и его можно будет активировать на другом компьютере. Здесь снова появится реклама.':
+        'Klucz zostanie zwolniony i będzie można go aktywować na innym komputerze. Tutaj znów pojawią się reklamy.',
+    'Файлы: {done} из {total} · осталось {left}':
+        'Pliki: {done} z {total} · zostało {left}',
+    'Отправка «{project}»':
+        'Wysyłanie „{project}”',
+    'Отправка завершена':
+        'Wysyłanie zakończone',
+    '…и ещё {n}':
+        '…i jeszcze {n}',
+    'Отправляется сейчас':
+        'Wysyłany teraz',
+    'Нравится T-Hub?':
+        'Podoba Ci się T-Hub?',
+    'Поставьте звезду на GitHub — это очень помогает':
+        'Daj gwiazdkę na GitHubie — to bardzo pomaga',
+    'Идея или ошибка?':
+        'Pomysł lub błąd?',
+    'Расскажите нам на GitHub':
+        'Napisz do nas na GitHubie',
+    'Сервер лицензий ответил ошибкой {code}.':
+        'Serwer licencji zwrócił błąd {code}.',
+    'Нет связи с сервером лицензий. Проверьте интернет.':
+        'Brak połączenia z serwerem licencji. Sprawdź internet.',
+    'Введите ключ.':
+        'Wpisz klucz.',
+    'Ключ не подошёл.':
+        'Klucz nie pasuje.',
+    'Этот ключ не от T-Hub.':
+        'Ten klucz nie jest od T-Hub.',
+    'Этот ключ не от T-Hub Pro.':
+        'Ten klucz nie jest od T-Hub Pro.',
+    'Срок действия ключа истёк.':
+        'Klucz wygasł.',
+    # ---- докачка ----
+    'Отправка остановлена. Уже отправленные файлы сохранены — следующая отправка продолжится с этого места.':
+        'Wysyłanie zatrzymane. Wysłane już pliki są zapisane — następne wysyłanie będzie kontynuowane od tego miejsca.',
+    'Остановить отправку':
+        'Zatrzymaj wysyłanie',
+    'Остановка…':
+        'Zatrzymywanie…',
+    'Уже отправленные файлы сохранятся — следующая отправка продолжится с этого места':
+        'Wysłane już pliki zostaną zachowane — następne wysyłanie będzie kontynuowane od tego miejsca',
+    # ---- автосинхронизация, удаление версий ----
+    '«{name}»: сохранено {files}':
+        '„{name}”: zapisano {files}',
+    'и отправлено в Telegram.':
+        'i wysłano do Telegrama.',
+    'Автосохранение: {files}':
+        'Autozapis: {files}',
+    '«{name}»: отправка продолжена':
+        '„{name}”: wysyłanie wznowione',
+    'Назад к предыдущей папке (Alt+←)':
+        'Wstecz do poprzedniego folderu (Alt+←)',
+    'Вперёд (Alt+→)':
+        'Dalej (Alt+→)',
+    'Действия':
+        'Akcje',
+    'Автосинхронизация включена: изменения в папке сами сохраняются и отправляются в Telegram. Нажмите, чтобы выключить.':
+        'Autosynchronizacja włączona: zmiany w folderze są same zapisywane i wysyłane do Telegrama. Kliknij, aby wyłączyć.',
+    'Включить автосинхронизацию: любые изменения в папке на компьютере будут сами сохраняться и отправляться в Telegram.':
+        'Włącz autosynchronizację: każda zmiana w tym folderze na komputerze będzie sama zapisywana i wysyłana do Telegrama.',
+    'Автосинхронизация «{name}»: {error}':
+        'Autosynchronizacja „{name}”: {error}',
+    'Автосинхронизация с Telegram':
+        'Autosynchronizacja z Telegramem',
+    'Автосинхронизация «{name}» включена: изменения в папке будут сами сохраняться и отправляться в Telegram.':
+        'Autosynchronizacja „{name}” włączona: zmiany w folderze będą same zapisywane i wysyłane do Telegrama.',
+    'Автосинхронизация «{name}» выключена.':
+        'Autosynchronizacja „{name}” wyłączona.',
+    'Версия файла «{name}» будет удалена из истории проекта. Это нельзя отменить.':
+        'Ta wersja pliku „{name}” zostanie usunięta z historii projektu. Tego nie można cofnąć.',
+    'Удалить версию':
+        'Usuń wersję',
+    'Версия удалена из истории.':
+        'Wersja usunięta z historii.',
+    'Текущую версию удалить нельзя — сначала восстановите другую':
+        'Nie można usunąć bieżącej wersji — najpierw przywróć inną',
+    'Удалить эту версию файла из истории':
+        'Usuń tę wersję pliku z historii',
+    'История в Telegram тоже обновится. В проекте без шифрования документ этой версии удалится из «Избранного»; в зашифрованном — данные станут недоступны, но место освободится только после очистки (в планах).':
+        'Historia w Telegramie też zostanie zaktualizowana. W projekcie bez szyfrowania dokument tej wersji zostanie usunięty z „Zapisanych wiadomości”; w zaszyfrowanym dane staną się niedostępne, ale miejsce zwolni się dopiero po czyszczeniu (planowane).',
+    'Удалить версию?':
+        'Usunąć wersję?',
+    'Эта версия уже удалена.':
+        'Ta wersja jest już usunięta.',
+    'Удаление версии…':
+        'Usuwanie wersji…',
+    'История в Telegram обновлена.':
+        'Historia w Telegramie zaktualizowana.',
+    'текущая':
+        'bieżąca',
+    'Это текущая версия файла. Сначала восстановите другую версию или измените файл.':
+        'To bieżąca wersja pliku. Najpierw przywróć inną wersję lub zmień plik.',
+    'Эта версия сейчас лежит в папке проекта. Сначала сохраните или измените файл.':
+        'Ta wersja jest teraz w folderze projektu. Najpierw zapisz lub zmień plik.',
+    'История проекта в Telegram изменена (удалены версии файлов). Сначала сохраните изменения в папке проекта, затем получите обновления.':
+        'Historia projektu w Telegramie się zmieniła (usunięto wersje plików). Najpierw zapisz zmiany w folderze projektu, potem pobierz aktualizacje.',
+    'История проекта обновлена: на другом компьютере удалены версии файлов.':
+        'Historia projektu zaktualizowana: na innym komputerze usunięto wersje plików.',
 }

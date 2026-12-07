@@ -381,17 +381,17 @@ T = {
     'Есть несохранённые изменения': 'Unsaved changes',
     'Сохранить и отправить': 'Save and send',
     'Изменено: {files}': 'Changed: {files}',
-    'Копии файлов попадут в «{place}» и сохранятся как новая версия. Дальше TGVC отслеживает именно эти копии.': 'Copies of the files will go to “{place}” and be saved as a new version. From then on TGVC tracks these copies.',
-    '«Отслеживать папку» — TGVC будет следить за изменениями прямо в этой папке, как GitHub Desktop. «Скопировать в проект» — создаст отдельную копию.': '“Track folder” — TGVC will watch for changes right in this folder, like GitHub Desktop. “Copy to project” — creates a separate copy.',
+    'Копии файлов попадут в «{place}» и сохранятся как новая версия. Дальше T-Hub отслеживает именно эти копии.': 'Copies of the files will go to “{place}” and be saved as a new version. From then on T-Hub tracks these copies.',
+    '«Отслеживать папку» — T-Hub будет следить за изменениями прямо в этой папке, как GitHub Desktop. «Скопировать в проект» — создаст отдельную копию.': '“Track folder” — T-Hub will watch for changes right in this folder, like GitHub Desktop. “Copy to project” — creates a separate copy.',
     'Скопировать в проект': 'Copy to project',
     'Отслеживать папку': 'Track folder',
     'Папка «{name}» теперь отслеживается.': 'The folder “{name}” is now tracked.',
     'Первая версия отправлена в Telegram.': 'The first version was sent to Telegram.',
 
     # ---- сообщения ядра ----
-    "Это не проект TGVC (папка .tgvc не найдена). Выполните tgvc init или tgvc clone.":
-        "This is not a TGVC project (no .tgvc folder). Run tgvc init or tgvc clone.",
-    "В {path} уже есть проект TGVC.": "{path} already contains a TGVC project.",
+    "Это не проект T-Hub (папка .tgvc не найдена). Выполните tgvc init или tgvc clone.":
+        "This is not a T-Hub project (no .tgvc folder). Run tgvc init or tgvc clone.",
+    "В {path} уже есть проект T-Hub.": "{path} already contains a T-Hub project.",
     "Префикс {name} неоднозначен.": "The prefix {name} is ambiguous.",
     "Не найдена ветка или коммит: {name}": "Branch or commit not found: {name}",
     "Есть незафиксированные изменения. Сделайте commit или используйте --force.":
@@ -417,9 +417,9 @@ T = {
     "Несколько проектов с именем «{name}». Укажите id: {ids}": "Several projects are named “{name}”. Specify the id: {ids}",
     "Сообщение проекта в «Избранном» не найдено — возможно, оно удалено.":
         "The project message in Saved Messages was not found — it may have been deleted.",
-    "Проект зашифрован другим ключом (другой пароль TGVC).": "The project is encrypted with another key (a different TGVC password).",
+    "Проект зашифрован другим ключом (другой пароль T-Hub).": "The project is encrypted with another key (a different T-Hub password).",
     "Сообщение-голова принадлежит другому проекту.": "The head message belongs to another project.",
-    "Проект создан более новой версией TGVC. Обновите программу.": "The project was created by a newer TGVC version. Update the app.",
+    "Проект создан более новой версией T-Hub. Обновите программу.": "The project was created by a newer T-Hub version. Update the app.",
     "Сообщение проекта в «Избранном» удалено.": "The project message in Saved Messages has been deleted.",
     "Проект в Telegram изменился с другого устройства. Выполните tgvc pull и повторите push.":
         "The project in Telegram was changed from another device. Get the new versions from Telegram and send again.",
@@ -485,8 +485,8 @@ T = {
         'Encrypt new projects',
     'Выключите, чтобы файлы были видны в «Избранном» как обычные документы. Уже отправленные проекты сохраняют свой режим.':
         'Turn off to see files in Saved Messages as regular documents. Projects already sent keep their mode.',
-    'Проект «{name}» зашифрован. Чтобы открыть его, включите шифрование в настройках и введите пароль TGVC.':
-        'Project “{name}” is encrypted. To open it, turn on encryption in Settings and enter your TGVC password.',
+    'Проект «{name}» зашифрован. Чтобы открыть его, включите шифрование в настройках и введите пароль T-Hub.':
+        'Project “{name}” is encrypted. To open it, turn on encryption in Settings and enter your T-Hub password.',
     'Для большого файла нужно локальное хранилище.':
         'A large file needs a local store.',
     'Файл {id} в «Избранном» изменён или повреждён.':
@@ -495,4 +495,148 @@ T = {
         'uploading file {name}',
     'скачивание файла':
         'downloading file',
+
+    # ---- очередь отправки, реклама и Pro ----
+    'Pro активен навсегда. Спасибо за поддержку!':
+        'Pro is active forever. Thank you for your support!',
+    'Реклама':
+        'Ad',
+    'Скрыть до перезапуска':
+        'Hide until restart',
+    'T-Hub Pro — без рекламы':
+        'T-Hub Pro — no ads',
+    'Уже купили? Введите ключ из письма:':
+        'Already bought? Enter the key from the email:',
+    'Активировать':
+        'Activate',
+    'Pro активен до {date}. Спасибо за поддержку!':
+        'Pro is active until {date}. Thank you for your support!',
+    'Проверка ключа…':
+        'Checking the key…',
+    'Поддержите разработку и уберите рекламу. Все функции T-Hub остаются бесплатными — Pro только отключает баннеры.':
+        'Support development and remove ads. All T-Hub features stay free — Pro only turns off the banners.',
+    'Подписка':
+        'Subscription',
+    'Навсегда':
+        'Lifetime',
+    'Оплата скоро будет доступна.':
+        'Payment will be available soon.',
+    'Оплата скоро будет доступна':
+        'Payment will be available soon',
+    'Убрать рекламу':
+        'Remove ads',
+    'Убрать рекламу…':
+        'Remove ads…',
+    'Показать оставшиеся файлы':
+        'Show remaining files',
+    'Без рекламы — подписка или разовая покупка':
+        'No ads — subscription or one-time purchase',
+    'Отвязать от компьютера':
+        'Unlink from this computer',
+    'Бесплатная версия: в боковой панели показывается небольшой баннер.':
+        'Free version: a small banner is shown in the sidebar.',
+    'Подробнее':
+        'Details',
+    'Отвязать ключ?':
+        'Unlink the key?',
+    'Ключ освободится, и его можно будет активировать на другом компьютере. Здесь снова появится реклама.':
+        'The key will be freed so you can activate it on another computer. Ads will appear here again.',
+    'Файлы: {done} из {total} · осталось {left}':
+        'Files: {done} of {total} · {left} left',
+    'Отправка «{project}»':
+        'Sending “{project}”',
+    'Отправка завершена':
+        'Sending finished',
+    '…и ещё {n}':
+        '…and {n} more',
+    'Отправляется сейчас':
+        'Sending now',
+    'Нравится T-Hub?':
+        'Like T-Hub?',
+    'Поставьте звезду на GitHub — это очень помогает':
+        'Star it on GitHub — it really helps',
+    'Идея или ошибка?':
+        'An idea or a bug?',
+    'Расскажите нам на GitHub':
+        'Tell us on GitHub',
+    'Сервер лицензий ответил ошибкой {code}.':
+        'The license server returned error {code}.',
+    'Нет связи с сервером лицензий. Проверьте интернет.':
+        'Cannot reach the license server. Check your internet connection.',
+    'Введите ключ.':
+        'Enter the key.',
+    'Ключ не подошёл.':
+        'The key did not work.',
+    'Этот ключ не от T-Hub.':
+        'This key is not for T-Hub.',
+    'Этот ключ не от T-Hub Pro.':
+        'This key is not for T-Hub Pro.',
+    'Срок действия ключа истёк.':
+        'The key has expired.',
+    # ---- докачка ----
+    'Отправка остановлена. Уже отправленные файлы сохранены — следующая отправка продолжится с этого места.':
+        'Sending stopped. Files already sent are saved — the next send will continue from here.',
+    'Остановить отправку':
+        'Stop sending',
+    'Остановка…':
+        'Stopping…',
+    'Уже отправленные файлы сохранятся — следующая отправка продолжится с этого места':
+        'Files already sent are kept — the next send continues from here',
+    # ---- автосинхронизация, удаление версий ----
+    '«{name}»: сохранено {files}':
+        '“{name}”: saved {files}',
+    'и отправлено в Telegram.':
+        'and sent to Telegram.',
+    'Автосохранение: {files}':
+        'Auto-save: {files}',
+    '«{name}»: отправка продолжена':
+        '“{name}”: upload resumed',
+    'Назад к предыдущей папке (Alt+←)':
+        'Back to the previous folder (Alt+←)',
+    'Вперёд (Alt+→)':
+        'Forward (Alt+→)',
+    'Действия':
+        'Actions',
+    'Автосинхронизация включена: изменения в папке сами сохраняются и отправляются в Telegram. Нажмите, чтобы выключить.':
+        'Auto-sync is on: changes in the folder are saved and sent to Telegram automatically. Click to turn it off.',
+    'Включить автосинхронизацию: любые изменения в папке на компьютере будут сами сохраняться и отправляться в Telegram.':
+        'Turn on auto-sync: any change in this folder on your computer will be saved and sent to Telegram automatically.',
+    'Автосинхронизация «{name}»: {error}':
+        'Auto-sync “{name}”: {error}',
+    'Автосинхронизация с Telegram':
+        'Auto-sync with Telegram',
+    'Автосинхронизация «{name}» включена: изменения в папке будут сами сохраняться и отправляться в Telegram.':
+        'Auto-sync for “{name}” is on: changes in the folder will be saved and sent to Telegram automatically.',
+    'Автосинхронизация «{name}» выключена.':
+        'Auto-sync for “{name}” is off.',
+    'Версия файла «{name}» будет удалена из истории проекта. Это нельзя отменить.':
+        'This version of “{name}” will be removed from the project history. This cannot be undone.',
+    'Удалить версию':
+        'Delete version',
+    'Версия удалена из истории.':
+        'The version was removed from the history.',
+    'Текущую версию удалить нельзя — сначала восстановите другую':
+        'The current version cannot be deleted — restore another one first',
+    'Удалить эту версию файла из истории':
+        'Delete this file version from the history',
+    'История в Telegram тоже обновится. В проекте без шифрования документ этой версии удалится из «Избранного»; в зашифрованном — данные станут недоступны, но место освободится только после очистки (в планах).':
+        'The history in Telegram is updated too. In an unencrypted project the document of this version is deleted from Saved Messages; in an encrypted one the data becomes unreachable, but the space is freed only after a cleanup (planned).',
+    'Удалить версию?':
+        'Delete version?',
+    'Эта версия уже удалена.':
+        'This version is already deleted.',
+    'Удаление версии…':
+        'Deleting version…',
+    'История в Telegram обновлена.':
+        'The history in Telegram is updated.',
+    'текущая':
+        'current',
+    'Это текущая версия файла. Сначала восстановите другую версию или измените файл.':
+        'This is the current version of the file. Restore another version or change the file first.',
+    'Эта версия сейчас лежит в папке проекта. Сначала сохраните или измените файл.':
+        'This version is in the project folder right now. Save or change the file first.',
+    'История проекта в Telegram изменена (удалены версии файлов). Сначала сохраните изменения в папке проекта, затем получите обновления.':
+        'The project history in Telegram has changed (file versions were deleted). Save the changes in the project folder first, then get updates.',
+    'История проекта обновлена: на другом компьютере удалены версии файлов.':
+        'Project history updated: file versions were deleted on another computer.',
 }

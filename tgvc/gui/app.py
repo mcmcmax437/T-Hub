@@ -38,7 +38,7 @@ def _prepare_process() -> None:
     if sys.platform == "win32":
         try:  # своя иконка и группа на панели задач, а не иконка Python
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("TGVC.Desktop")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("T-Hub.Desktop")
         except Exception:
             pass
 
@@ -162,6 +162,7 @@ def main() -> int:
         win.show()
         check_session()
         from .encryption import ask_once  # входили раньше, чем появился выбор, — спросить один раз
+        win.check_license()
         QTimer.singleShot(400, lambda: ask_once(win, worker))
     return app.exec()
 

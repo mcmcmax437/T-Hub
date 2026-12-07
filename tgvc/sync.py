@@ -20,6 +20,7 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -54,6 +55,19 @@ def _progress_printer(label: str):
 # Фабрика обработчиков прогресса: label -> callback(cur, total).
 # Графический интерфейс подменяет её, чтобы показывать полосу прогресса.
 progress_factory = _progress_printer
+
+# Очередь отправки: push сообщает, сколько файлов уже ушло и какие ещё остались.
+# status = {"project", "done", "total", "remaining": [(путь, размер)], "current": путь | None}
+# Графический интерфейс подменяет обработчик, чтобы показать список оставшихся файлов.
+queue_listener: Callable[[dict], None] | None = None
+
+# Отмена отправки (кнопка в очереди). Проверяется между файлами и в обработчике прогресса.
+cancel_event = threading.Event()
+CHECKPOINT_EVERY = 30.0  # с — как часто сохранять уже отправленное, чтобы обрыв не стоил всего
+
+
+class PushCancelled(TGVCError):
+    """Отправка остановлена пользователем; уже отправленное сохранено."""
 
 
 # ---- список проектов ------------------------------------------------------------
@@ -111,7 +125,7 @@ class RemoteProject:
         if head["project_id"] != self.project_id:
             raise TGVCError("Сообщение-голова принадлежит другому проекту.")
         if head.get("format", 1) > FORMAT_VERSION:
-            raise TGVCError("Проект создан более новой версией TGVC. Обновите программу.")
+            raise TGVCError("Проект создан более новой версией T-Hub. Обновите программу.")
         self.head = head
         return head
 
@@ -125,9 +139,9 @@ class RemoteProject:
             cipher = stored_cipher()
             if cipher is None:
                 raise TGVCError(f"Проект «{self.name}» зашифрован. Чтобы открыть его, включите "
-                                "шифрование в настройках и введите пароль TGVC.")
+                                "шифрование в настройках и введите пароль T-Hub.")
         if key and cipher.fingerprint and key != cipher.fingerprint:
-            raise TGVCError("Проект зашифрован другим ключом (другой пароль TGVC).")
+            raise TGVCError("Проект зашифрован другим ключом (другой пароль T-Hub).")
         return cipher
 
     @property
@@ -144,7 +158,7 @@ class RemoteProject:
                    f"id: {self.project_id}\n"
                    f"version: {head['version']}\n"
                    f"key: {self.cipher.fingerprint}\n"
-                   f"Служебное сообщение TGVC (состояние проекта). Не удаляйте его.")
+                   f"Служебное сообщение T-Hub (состояние проекта). Не удаляйте его.")
         data = self.cipher.encrypt(compress(json.dumps(head).encode()), self._aad())
         filename = f"{self.name}.{self.project_id}.head.tgvc"
         if self.head_msg is None:
@@ -364,7 +378,14 @@ def remote_for(repo: Repo, remote: Remote, cipher: Cipher, log: Log = print) -> 
 
 
 def push(repo: Repo, remote: Remote, cipher: Cipher, branches: list[str] | None = None,
-         log: Log = print) -> str:
+         log: Log = print, force: bool = False, forget: tuple[str, ...] = ()) -> str:
+    """Отправляет ветки в «Избранное».
+
+    force — перезаписать ветку, если история переписана локально (удаление версии файла).
+    Перезапись разрешена, только если в Telegram ветка не менялась с последней синхронизации.
+    forget — объекты, которых больше нет в истории: их документы (проект без шифрования)
+    удаляются из «Избранного», если ни одна другая ветка в Telegram на них не ссылается.
+    """
     rp = remote_for(repo, remote, cipher, log)
     head = rp.load() or rp.new_head(repo.branch or "main")
     branches = branches or ([repo.branch] if repo.branch else [])
@@ -380,7 +401,8 @@ def push(repo: Repo, remote: Remote, cipher: Cipher, branches: list[str] | None 
         rtip = head["refs"].get(br)
         if rtip == tip:
             continue
-        if rtip and not (store.has(rtip) and repo.is_ancestor(rtip, tip)):
+        rewritten = force and rtip == repo.refs["remote"].get(br)
+        if rtip and not rewritten and not (store.has(rtip) and repo.is_ancestor(rtip, tip)):
             raise TGVCError(f"В Telegram в ветке {br} есть коммиты, которых нет у вас. Выполните tgvc pull.")
         updates[br] = tip
     if not updates:
@@ -388,55 +410,139 @@ def push(repo: Repo, remote: Remote, cipher: Cipher, branches: list[str] | None 
 
     rloc = rp.locations()
     rdocs = rp.files()
-    meta: list[str] = []
-    blobs: list[str] = []
+    # Порядок отправки: сначала содержимое файлов, потом списки кусков, папки и версии
+    # (дочерние объекты раньше родительских). Тогда любая сохранённая часть отправки целостна:
+    # если объект уже в Telegram, то и всё, на что он ссылается, — тоже. Это позволяет
+    # продолжить оборванную отправку, пропуская уже отправленное.
+    leaves: list[str] = []   # блобы и куски больших файлов
+    larges: list[str] = []   # списки кусков больших файлов
+    trees: list[str] = []    # папки, вложенные раньше внешних
     docs: list[tuple[str, str, str]] = []  # без шифрования: (id, путь, "B" | "L") — обычные документы
     seen: set[str] = set()
+    path_of: dict[str, str] = {}   # объект с содержимым файла (или кусок) → путь файла
+    size_of: dict[str, int] = {}   # путь → размер
 
     def walk_file(oid, path):
         if oid in rloc or oid in rdocs or oid in seen:
             return
         seen.add(oid)
+        path_of[oid] = path
         t, payload = store.get(oid)
         if rp.plain and t == BLOB:
             docs.append((oid, path, "B"))
         elif rp.plain and t == LARGE and json.loads(payload)["size"] <= MAX_PACK_SIZE:
             docs.append((oid, path, "L"))
         elif t == LARGE:
-            meta.append(oid)
             for c in json.loads(payload)["chunks"]:
                 if c not in rloc and c not in seen:
                     seen.add(c)
-                    blobs.append(c)
+                    path_of[c] = path
+                    leaves.append(c)
+            larges.append(oid)
         else:
-            blobs.append(oid)
+            leaves.append(oid)
 
     def walk_tree(tid, prefix=""):
         if tid in rloc or tid in seen:
             return
         seen.add(tid)
-        meta.append(tid)
-        for name, kind, cid, _size in store.get_json(tid, TREE):
-            walk_tree(cid, prefix + name + "/") if kind == "d" else walk_file(cid, prefix + name)
+        for name, kind, cid, size in store.get_json(tid, TREE):
+            if kind == "d":
+                walk_tree(cid, prefix + name + "/")
+            else:
+                size_of.setdefault(prefix + name, size)
+                walk_file(cid, prefix + name)
+        trees.append(tid)
 
+    # новые версии в порядке «родители раньше детей»
+    parents_of: dict[str, list[str]] = {}
     stack = list(updates.values())
     while stack:
         cid = stack.pop()
-        if cid in rloc or cid in seen:
+        if cid in rloc or cid in parents_of:
             continue
-        seen.add(cid)
-        meta.append(cid)
-        c = store.get_json(cid, COMMIT)
-        walk_tree(c["tree"])
-        stack.extend(c["parents"])
+        parents_of[cid] = [p for p in store.get_json(cid, COMMIT)["parents"] if p not in rloc]
+        stack.extend(parents_of[cid])
+    commits: list[str] = []
+    done_c: set[str] = set()
+    for tip in updates.values():
+        work = [(tip, False)]
+        while work:
+            cid, expanded = work.pop()
+            if cid in done_c or cid not in parents_of:
+                continue
+            if expanded:
+                done_c.add(cid)
+                commits.append(cid)
+            else:
+                work.append((cid, True))
+                work.extend((p, False) for p in parents_of[cid] if p not in done_c)
+    for cid in commits:
+        walk_tree(store.get_json(cid, COMMIT)["tree"])
 
-    new_packs = []
+    new_packs: list[dict] = []
     new_docs: dict[str, list] = {}
-    objects = meta + blobs
+    objects = leaves + larges + trees + commits
     log(f"Новых объектов: {len(objects) + len(docs)}")
+    all_paths = list(dict.fromkeys([p for _, p, _ in docs] + [path_of[o] for o in objects if o in path_of]))
+    doc_paths = [p for _, p, _ in docs]
+    doc_set = set(doc_paths)
+    last = {"t": 0.0, "from": -1, "obj": []}
+
+    def report(docs_left: int, objects_from: int, current: str | None = None):
+        """Не чаще 4 раз в секунду (и всегда в конце), чтобы тысячи файлов не тормозили отправку."""
+        if queue_listener is None:
+            return
+        now = time.monotonic()
+        final = docs_left == 0 and objects_from >= len(objects)
+        if not final and now - last["t"] < 0.25:
+            return
+        last["t"] = now
+        if last["from"] != objects_from:  # пути файлов, чьи объекты ещё в очереди пакетов
+            last["from"] = objects_from
+            last["obj"] = list(dict.fromkeys(path_of[o] for o in objects[objects_from:] if o in path_of))
+        left = doc_paths[len(docs) - docs_left:] + [p for p in last["obj"] if p not in doc_set]
+        queue_listener({"project": repo.cfg["name"], "done": len(all_paths) - len(left),
+                        "total": len(all_paths), "remaining": [(p, size_of.get(p, 0)) for p in left],
+                        "current": current})
+
+    saved = {"t": time.monotonic()}
+
+    def checkpoint(force: bool = False):
+        """Сохранить уже отправленное в «голову» проекта (ветки не меняются).
+
+        При обрыве или отмене следующая отправка продолжит с этого места — с любого компьютера.
+        """
+        nonlocal head, rdocs
+        if not new_docs and not new_packs:
+            return
+        if not force and time.monotonic() - saved["t"] < CHECKPOINT_EVERY:
+            return
+        h = dict(head)
+        h["packs"] = head["packs"] + new_packs
+        if new_docs or rdocs:
+            h["files"] = {**rdocs, **new_docs}
+        h["version"] = head["version"] + 1
+        h["updated"] = int(time.time())
+        rp.save_head(h)
+        head, rdocs = h, h.get("files", {})
+        new_packs.clear()
+        new_docs.clear()
+        saved["t"] = time.monotonic()
+        repo.cfg["head_msg"] = rp.head_msg
+        repo.save()
+
+    def check_cancel():
+        if cancel_event.is_set():
+            raise PushCancelled("Отправка остановлена. Уже отправленные файлы сохранены — "
+                                "следующая отправка продолжится с этого места.")
+
+    cancel_event.clear()
     tmpdir = tempfile.mkdtemp(prefix="tgvc-")
     try:
-        for oid, path, kind in docs:  # файлы — обычными документами, их видно в «Избранном»
+        for n_doc, (oid, path, kind) in enumerate(docs):  # файлы — обычными документами, их видно в «Избранном»
+            check_cancel()
+            report(len(docs) - n_doc, 0, path)
             name = path.rsplit("/", 1)[-1]
             tmp = os.path.join(tmpdir, "doc")
             store.write_file(oid, Path(tmp))
@@ -445,33 +551,53 @@ def push(repo: Repo, remote: Remote, cipher: Cipher, branches: list[str] | None 
             msg = remote.send_file(tmp, name, caption, progress_factory(f"загрузка файла {name}"))
             os.remove(tmp)
             new_docs[oid] = [msg, kind]
+            checkpoint()
         i = 0
         while i < len(objects):
+            check_cancel()
+            report(0, i, None)
             n = len(head["packs"]) + len(new_packs) + 1
             path = os.path.join(tmpdir, f"pack{n}.tgvc")
             consumed, info, index = write_pack(str(store.root), objects[i:], path, cipher)
-            i += consumed
             filename = f"{repo.cfg['name']}.{repo.cfg['project_id']}.pack{n}.tgvc"
             caption = (f"{TAG} {TAG_PACK}\nproject: {repo.cfg['name']}\nid: {repo.cfg['project_id']}\n"
-                       f"objects: {info['count']}\nСлужебный пакет данных TGVC. Не удаляйте его.")
+                       f"objects: {info['count']}\nСлужебный пакет данных T-Hub. Не удаляйте его.")
             msg = remote.send_file(path, filename, caption, progress_factory(f"загрузка пакета {n}"))
+            i += consumed
             os.remove(path)
-            pack = {"msg": msg, **info}
             config.write_json(rp._index_cache(msg), index)
-            new_packs.append(pack)
+            new_packs.append({"msg": msg, **info})
+            if i < len(objects):
+                checkpoint(force=True)  # пакеты большие — сохраняем каждый
+        report(0, len(objects), None)
+    except BaseException:
+        try:  # сохранить отправленное; если нет связи — останется прошлая точка сохранения
+            checkpoint(force=True)
+        except Exception:  # noqa: BLE001
+            pass
+        raise
     finally:
-        for f in os.listdir(tmpdir):
-            os.remove(os.path.join(tmpdir, f))
-        os.rmdir(tmpdir)
+        shutil.rmtree(tmpdir, ignore_errors=True)
 
     head = dict(head)
     head["packs"] = head["packs"] + new_packs
     if new_docs or rdocs:
         head["files"] = {**rdocs, **new_docs}
+    to_delete: list[int] = []
+    if forget and all(b in updates or head["refs"][b] == repo.refs["heads"].get(b) for b in head["refs"]):
+        docs_map = dict(head.get("files", {}))
+        to_delete = [docs_map.pop(o)[0] for o in forget if o in docs_map]
+        if to_delete:
+            head["files"] = docs_map
     head["refs"] = {**head["refs"], **updates}
     head["version"] = head["version"] + 1
     head["updated"] = int(time.time())
     rp.save_head(head)
+    if to_delete:
+        try:
+            remote.delete_messages(to_delete)
+        except Exception:  # noqa: BLE001 — история уже без них; документы останутся лишь в «Избранном»
+            pass
 
     repo.cfg["head_msg"] = rp.head_msg
     repo.refs["remote"] = dict(head["refs"])
@@ -495,12 +621,24 @@ def fetch(repo: Repo, remote: Remote, cipher: Cipher, log: Log = print) -> Remot
 def pull(repo: Repo, remote: Remote, cipher: Cipher, log: Log = print) -> tuple[str, list[str]]:
     if not repo.branch:
         raise TGVCError("Вы не на ветке. Выберите ветку: tgvc checkout <ветка>")
+    prev = repo.refs["remote"].get(repo.branch)
     rp = fetch(repo, remote, cipher, log)
     if rp is None:
         return "Проект ещё не отправлен в Telegram (сделайте push).", []
     tip = rp.head["refs"].get(repo.branch)
     if not tip:
         return f"Ветки {repo.branch} в Telegram нет.", []
+    local = repo.head()
+    if prev and local == prev and tip != local and not repo.is_ancestor(local, tip):
+        # историю в Telegram переписали с другого компьютера (удалили версии файлов), а здесь
+        # новых версий нет — просто переходим на новую историю
+        if not repo.status().clean:
+            raise TGVCError("История проекта в Telegram изменена (удалены версии файлов). "
+                            "Сначала сохраните изменения в папке проекта, затем получите обновления.")
+        old = repo.head_flat()
+        repo.set_head(tip)
+        repo._apply(old, repo.head_flat())
+        return "История проекта обновлена: на другом компьютере удалены версии файлов.", []
     return repo.merge(tip, f"telegram/{repo.branch}")
 
 

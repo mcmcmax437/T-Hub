@@ -17,7 +17,7 @@ class TelegramRemote(Remote):
     def __init__(self, api_id: int, api_hash: str, session: str, interactive_login: bool = False,
                  require_auth: bool = True):
         self.client = TelegramClient(session, api_id, api_hash, flood_sleep_threshold=600,
-                                     device_model="TGVC", app_version="0.1")
+                                     device_model="T-Hub", app_version="0.1")
         self._cache: dict[int, object] = {}
         self._phone = self._code_hash = None
         if interactive_login:
@@ -157,6 +157,12 @@ class TelegramRemote(Remote):
             attributes=[DocumentAttributeFilename(filename)],
         )
         self._cache[msg_id] = m
+
+    def delete_messages(self, msg_ids: list[int]) -> None:
+        if msg_ids:
+            self.client.delete_messages(ME, list(msg_ids), revoke=True)
+            for mid in msg_ids:
+                self._cache.pop(mid, None)
 
     def read_range(self, msg_id: int, offset: int, length: int) -> bytes:
         if length <= 0:

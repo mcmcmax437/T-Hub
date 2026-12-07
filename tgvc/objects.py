@@ -29,7 +29,7 @@ def core():
         from . import _core
     except ImportError:
         raise TGVCError(
-            "Быстрое ядро TGVC (Rust) не собрано. Выполните в корне проекта: "
+            "Быстрое ядро T-Hub (Rust) не собрано. Выполните в корне проекта: "
             ".venv\\Scripts\\maturin develop --release") from None
     return _core
 

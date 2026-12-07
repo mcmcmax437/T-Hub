@@ -10,8 +10,8 @@ from pathlib import Path
 
 from PySide6.QtCore import (QAbstractListModel, QEvent, QModelIndex, QObject, QPoint, QRect, QRectF,
                             QRunnable, QSize, Qt, QThreadPool, Signal)
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QImageReader, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QAbstractItemView, QListView, QStyle, QStyledItemDelegate
+from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QImage, QImageReader, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import QAbstractItemView, QListView, QStyle, QStyledItemDelegate, QToolTip
 
 from ..i18n import tr
 from . import theme
@@ -130,6 +130,7 @@ def _elide(text: str, font: QFont, width: int) -> str:
 class CardDelegate(QStyledItemDelegate):
     menu_requested = Signal(QModelIndex, QPoint)
     add_clicked = Signal()
+    sync_toggled = Signal(QModelIndex)   # нажат значок автосинхронизации на карточке проекта
 
     def __init__(self, view: QListView):
         super().__init__(view)
@@ -146,6 +147,8 @@ class CardDelegate(QStyledItemDelegate):
         self.more_icon = icon("more", theme.MUTED, 18).pixmap(18, 18)
         self.plus_icon = icon("plus", theme.TEXT, 28).pixmap(28, 28)
         self.cloud_icon = icon("cloud", theme.TEXT, 16).pixmap(16, 16)
+        self.sync_on_icon = icon("sync", "#ffffff", 18).pixmap(18, 18)
+        self.sync_off_icon = icon("sync", theme.MUTED, 18).pixmap(18, 18)
 
     # геометрия
     def card_rect(self, option_rect: QRect) -> QRect:
@@ -156,6 +159,18 @@ class CardDelegate(QStyledItemDelegate):
         if self.list_mode:
             return QRect(r.right() - 34, r.center().y() - 12, 26, 24)
         return QRect(r.right() - 36, r.top() + 8, 28, 22)
+
+    def sync_rect(self, option_rect: QRect, it: dict) -> QRect | None:
+        """Значок автосинхронизации — только у карточек проектов (правый нижний угол)."""
+        if it.get("kind") != "project" or "autosync" not in it:
+            return None
+        r = self.card_rect(option_rect)
+        if self.list_mode:
+            return QRect(r.right() - 66, r.center().y() - 13, 26, 26)
+        return QRect(r.right() - 38, r.bottom() - 38, 28, 28)
+
+    def _under_mouse(self, rect: QRect) -> bool:
+        return rect.contains(self.view.viewport().mapFromGlobal(QCursor.pos()))
 
     def sizeHint(self, option, index):
         it = index.data(ROLE)
@@ -170,10 +185,27 @@ class CardDelegate(QStyledItemDelegate):
             if it["kind"] == "add":
                 self.add_clicked.emit()
                 return True
-            if self.more_rect(option.rect).contains(event.position().toPoint()):
-                self.menu_requested.emit(index, self.view.viewport().mapToGlobal(event.position().toPoint()))
-                return True
+            pos = event.position().toPoint()
+            sr = self.sync_rect(option.rect, it)
+            if self.more_rect(option.rect).contains(pos) or (sr and sr.contains(pos)):
+                return True  # уже обработано при нажатии (CardView.mousePressEvent)
         return super().editorEvent(event, model, option, index)
+
+    def helpEvent(self, event, view, option, index):
+        it = index.data(ROLE) if index.isValid() else None
+        if it and event.type() == QEvent.ToolTip:
+            sr = self.sync_rect(option.rect, it)
+            if sr and sr.contains(event.pos()):
+                QToolTip.showText(event.globalPos(), tr(
+                    "Автосинхронизация включена: изменения в папке сами сохраняются и отправляются "
+                    "в Telegram. Нажмите, чтобы выключить.") if it.get("autosync") else tr(
+                    "Включить автосинхронизацию: любые изменения в папке на компьютере будут сами "
+                    "сохраняться и отправляться в Telegram."), view)
+                return True
+            if self.more_rect(option.rect).contains(event.pos()) and it.get("kind") != "add":
+                QToolTip.showText(event.globalPos(), tr("Действия"), view)
+                return True
+        return super().helpEvent(event, view, option, index)
 
     # отрисовка
     def paint(self, p: QPainter, option, index):
@@ -204,8 +236,32 @@ class CardDelegate(QStyledItemDelegate):
             self._paint_folder_card(p, r, it)
         if it["kind"] != "add" and (hover or selected or not self.list_mode):
             mr = self.more_rect(option.rect)
+            if hover and self._under_mouse(mr):  # подложка под «⋯» — видно, что это отдельная кнопка
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(theme.SELECTED))
+                p.drawRoundedRect(QRectF(mr), mr.height() / 2, mr.height() / 2)
             p.drawPixmap(mr.center().x() - 9, mr.center().y() - 9, self.more_icon)
+        sr = self.sync_rect(option.rect, it)
+        if sr is not None and (it.get("autosync") or hover):
+            self._paint_sync(p, QRectF(sr), bool(it.get("autosync")), self._under_mouse(sr))
         p.restore()
+
+    def _paint_sync(self, p, rr: QRectF, on: bool, under: bool):
+        p.setPen(Qt.NoPen)
+        if on:
+            p.setBrush(QColor(theme.ACCENT_HOVER if under else theme.ACCENT))
+            p.drawEllipse(rr)
+            pm = self.sync_on_icon
+        else:
+            p.setBrush(QColor(theme.SELECTED))
+            if under:
+                p.drawEllipse(rr)
+            else:
+                p.setPen(QPen(QColor(theme.BORDER_STRONG), 1, Qt.DashLine))
+                p.setBrush(Qt.NoBrush)
+                p.drawEllipse(rr.adjusted(0.5, 0.5, -0.5, -0.5))
+            pm = self.sync_off_icon
+        p.drawPixmap(int(rr.center().x() - 9), int(rr.center().y() - 9), pm)
 
     def _paint_add(self, p, r, hover):
         pen = QPen(QColor(theme.BORDER_STRONG if not hover else theme.ACCENT), 1.4, Qt.DashLine)
@@ -238,6 +294,8 @@ class CardDelegate(QStyledItemDelegate):
         tw = r.width() - 36
         p.setPen(QColor(theme.TEXT))
         p.setFont(self.f_title)
+        if "autosync" in it:
+            tw -= 30  # место под значок автосинхронизации
         p.drawText(QRectF(r.x() + 18, r.y() + 72, tw, 22), Qt.AlignVCenter, _elide(it["title"], self.f_title, tw))
         p.setPen(QColor(theme.MUTED))
         p.setFont(self.f_sub)
@@ -314,7 +372,8 @@ class CardDelegate(QStyledItemDelegate):
         p.drawText(QRectF(x, r.y(), tw, r.height()), Qt.AlignVCenter, _elide(it.get("label", it["title"]), self.f_title, tw))
         p.setPen(QColor(theme.MUTED))
         p.setFont(self.f_sub)
-        p.drawText(QRectF(r.right() - right_w - 40, r.y(), right_w, r.height()), Qt.AlignVCenter | Qt.AlignRight,
+        shift = 30 if "autosync" in it else 0
+        p.drawText(QRectF(r.right() - right_w - 40 - shift, r.y(), right_w, r.height()), Qt.AlignVCenter | Qt.AlignRight,
                    it.get("subtitle", ""))
         if it.get("status") in ("A", "M"):
             p.setPen(Qt.NoPen)
@@ -356,14 +415,57 @@ class CardView(QListView):
             self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         thumbs().updated.connect(self.model_.refresh_key)
 
+    def _button_at(self, idx, pos):
+        """Какая кнопка карточки под точкой: ("more"|"sync", её прямоугольник) или None."""
+        it = idx.data(ROLE)
+        if not it or it["kind"] == "add":
+            return None
+        vr = self.visualRect(idx)
+        sr = self.delegate.sync_rect(vr, it)
+        if sr is not None and sr.contains(pos):
+            return "sync", sr
+        mr = self.delegate.more_rect(vr)
+        if mr.contains(pos):
+            return "more", mr
+        return None
+
     def mousePressEvent(self, e):
         # волна от точки нажатия по карточке (клик, двойной клик и меню работают как прежде)
         idx = self.indexAt(e.position().toPoint())
+        from .effects import ripple_on
+        if idx.isValid() and e.button() == Qt.LeftButton:
+            hit = self._button_at(idx, e.position().toPoint())
+            if hit:  # нажатие на «⋯» или значок — своя маленькая волна, карточка не нажимается
+                kind, rect = hit
+                ripple_on(self.viewport(), e.position(), QRectF(rect), rect.height() / 2)
+                if kind == "more":
+                    self.delegate.menu_requested.emit(idx, self.viewport().mapToGlobal(rect.bottomLeft()))
+                else:
+                    self.delegate.sync_toggled.emit(idx)
+                self.viewport().update()
+                self._button_pressed = True
+                e.accept()
+                return
+        self._button_pressed = False
         if idx.isValid() and e.button() in (Qt.LeftButton, Qt.RightButton):
-            from .effects import ripple_on
             rect = QRectF(self.delegate.card_rect(self.visualRect(idx)))
             ripple_on(self.viewport(), e.position(), rect, 10 if self.delegate.list_mode else 12)
         super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if getattr(self, "_button_pressed", False):
+            # отпускание после нажатия на «⋯» / значок: не считать кликом по карточке
+            self._button_pressed = False
+            e.accept()
+            return
+        super().mouseReleaseEvent(e)
+
+    def mouseDoubleClickEvent(self, e):
+        idx = self.indexAt(e.position().toPoint())
+        if idx.isValid() and self._button_at(idx, e.position().toPoint()):
+            e.accept()  # двойное нажатие на кнопке карточки не открывает папку
+            return
+        super().mouseDoubleClickEvent(e)
 
     def set_list_mode(self, on: bool):
         self.delegate.list_mode = on

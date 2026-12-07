@@ -319,9 +319,10 @@ class FileHistoryDialog(QDialog):
     """Все версии одного файла: открыть, сохранить как, восстановить."""
     restored = Signal(str)
 
-    def __init__(self, root: str, rel: str, parent=None):
+    def __init__(self, root: str, rel: str, parent=None, worker=None):
         super().__init__(parent)
         self.root, self.rel = root, rel
+        self.worker = worker
         self.repo = Repo(Path(root))
         self.setWindowTitle(tr("Версии файла — {name}", name=Path(rel).name))
         self.resize(760, 460)
@@ -336,28 +337,99 @@ class FileHistoryDialog(QDialog):
         self.list.setRootIsDecorated(False)
         self.list.header().setSectionResizeMode(1, QHeaderView.Stretch)
         lay.addWidget(self.list, 1)
-        versions = self.repo.file_history(rel)
-        n = len(versions)
-        for i, (cid, c, oid, size) in enumerate(versions):
-            it = QTreeWidgetItem([f"v{n - i}", (c["message"] or "").splitlines()[0] if c["message"] else "",
-                                  human_time(c["time"]), human_size(size)])
-            it.setData(0, Qt.UserRole, (cid, oid))
-            self.list.addTopLevelItem(it)
-        if not versions:
-            self.list.addTopLevelItem(QTreeWidgetItem(["", tr("Файл ещё не сохранялся в истории"), "", ""]))
         row = QHBoxLayout()
         for text, fn in ((tr("Открыть"), self._open), (tr("Сохранить как…"), self._save_as),
                          (tr("Восстановить эту версию"), self._restore)):
             b = QPushButton(text)
             b.clicked.connect(fn)
             row.addWidget(b)
+        self.btn_delete = QPushButton(tr("Удалить версию"))
+        self.btn_delete.setObjectName("dangerOutline")
+        self.btn_delete.clicked.connect(self._delete)
+        row.addWidget(self.btn_delete)
         row.addStretch(1)
         close = QPushButton(tr("Закрыть"))
         close.clicked.connect(self.accept)
         row.addWidget(close)
         lay.addLayout(row)
-        if versions:
+        self.list.currentItemChanged.connect(lambda *_: self._update_buttons())
+        self._load()
+
+    def _load(self):
+        self.repo = Repo(Path(self.root))
+        self.list.clear()
+        versions = self.repo.file_history(self.rel)
+        current = self.repo.head_flat().get(self.rel)
+        self._current_oid = current[0] if current else None
+        n = len(versions)
+        for i, (cid, c, oid, size) in enumerate(versions):
+            label = f"v{n - i}" + ("  · " + tr("текущая") if oid == self._current_oid else "")
+            it = QTreeWidgetItem([label, (c["message"] or "").splitlines()[0] if c["message"] else "",
+                                  human_time(c["time"]), human_size(size)])
+            it.setData(0, Qt.UserRole, (cid, oid))
+            self.list.addTopLevelItem(it)
+        if not versions:
+            self.list.addTopLevelItem(QTreeWidgetItem(["", tr("Файл ещё не сохранялся в истории"), "", ""]))
+        else:
             self.list.setCurrentItem(self.list.topLevelItem(0))
+        self._update_buttons()
+
+    def _update_buttons(self):
+        it = self.list.currentItem()
+        data = it.data(0, Qt.UserRole) if it else None
+        is_current = bool(data) and data[1] == self._current_oid
+        self.btn_delete.setEnabled(bool(data) and not is_current)
+        self.btn_delete.setToolTip(tr("Текущую версию удалить нельзя — сначала восстановите другую")
+                                   if is_current else tr("Удалить эту версию файла из истории"))
+
+    def _delete(self):
+        d = self._selected()
+        if not d or d[1] == self._current_oid:
+            return
+        name = Path(self.rel).name
+        pushed = bool(self.repo.cfg.get("head_msg"))
+        text = tr("Версия файла «{name}» будет удалена из истории проекта. Это нельзя отменить.",
+                  name=name)
+        if pushed:
+            text += "\n\n" + tr("История в Telegram тоже обновится. В проекте без шифрования документ этой "
+                                 "версии удалится из «Избранного»; в зашифрованном — данные станут "
+                                 "недоступны, но место освободится только после очистки (в планах).")
+        if dialogs.question(self, tr("Удалить версию?"), text) != QMessageBox.Yes:
+            return
+        root, rel, oid = self.root, self.rel, d[1]
+        worker = self.worker
+
+        def fn():
+            repo = Repo(Path(root))
+            n = repo.delete_file_version(rel, oid)
+            if not n:
+                return tr("Эта версия уже удалена.")
+            text = tr("Версия удалена из истории.")
+            if repo.cfg.get("head_msg") and worker is not None:
+                r, c = worker.remote_and_key()
+                branches = [b for b in repo.refs["heads"] if b in repo.refs["remote"]] or None
+                forget = () if repo.references(oid) else (oid,)
+                sync.push(repo, r, c, branches=branches, log=lambda *_: None, force=True, forget=forget)
+                text += " " + tr("История в Telegram обновлена.")
+            return text
+
+        def ok(msg):
+            self.btn_delete.setEnabled(True)
+            self.restored.emit(msg)
+            self._load()
+
+        def err(e):
+            self._load()
+            dialogs.warning(self, tr("Ошибка"), friendly_error(e))
+
+        self.btn_delete.setEnabled(False)
+        if worker is None:
+            try:
+                ok(fn())
+            except Exception as e:  # noqa: BLE001
+                err(e)
+        else:
+            worker.submit(fn, ok, err, tr("Удаление версии…"))
 
     def _selected(self):
         it = self.list.currentItem()

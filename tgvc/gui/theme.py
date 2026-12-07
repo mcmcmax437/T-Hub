@@ -80,6 +80,18 @@ QToolTip {{ background: {CARD}; color: {TEXT}; border: 1px solid {BORDER_STRONG}
 
 #changesBar {{ background: rgba(215,165,66,0.10); border: 1px solid rgba(215,165,66,0.45); border-radius: 8px; }}
 #changesBar QLabel {{ background: transparent; }}
+#uploadBox {{ background: transparent; border-radius: 8px; }}
+#uploadBox[clickable="true"]:hover {{ background: {HOVER}; }}
+#uploadBox QLabel {{ background: transparent; }}
+#queueLink {{ color: {LINK}; background: transparent; }}
+#uploadQueue {{ background: {CARD}; border: 1px solid {BORDER_STRONG}; border-radius: 10px; }}
+#uploadQueue QLabel {{ background: transparent; }}
+#queueList {{ background: {BG}; border: 1px solid {BORDER}; border-radius: 8px; }}
+#adBanner {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: 10px; }}
+#adBanner:hover {{ border-color: {BORDER_STRONG}; }}
+#adBanner QLabel {{ background: transparent; }}
+#adTag {{ color: {MUTED}; font-size: 7.5pt; border: 1px solid {BORDER}; border-radius: 4px; padding: 0 4px; }}
+#proBadge {{ color: #ffffff; background: {ACCENT}; font-size: 8pt; font-weight: 600; border-radius: 4px; padding: 1px 6px; }}
 #settingsCard {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: 10px; }}
 #settingsCard QLabel {{ background: transparent; }}
 #iconTile {{ background: {HOVER}; border: 1px solid {BORDER}; border-radius: 19px; }}
@@ -132,6 +144,9 @@ QToolButton:hover {{ background: {CARD_HOVER}; }}
 QToolButton:pressed {{ background: {pressed}; border-color: {BORDER_HOVER}; padding: 7px 8px 5px 8px; }}
 QToolButton:checked {{ background: {SELECTED}; border-color: {BORDER_HOVER}; }}
 QToolButton::menu-indicator {{ image: none; width: 0px; }}
+QToolButton#navArrow {{ background: transparent; border: none; border-radius: 15px; padding: 5px; }}
+QToolButton#navArrow:hover {{ background: {HOVER}; }}
+QToolButton#navArrow:pressed {{ background: {pressed}; padding: 6px 5px 4px 5px; }}
 
 QLineEdit, QPlainTextEdit, QTextEdit {{ background: {INPUT}; border: 1px solid {BORDER_STRONG}; border-radius: 6px;
                padding: 6px 10px; selection-background-color: {TEXT_SELECTION}; }}

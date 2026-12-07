@@ -22,6 +22,7 @@ class _Bridge(QObject):
     done = Signal(object, object, object)   # (on_ok, on_err), результат, ошибка
     progress = Signal(str, int, int)        # подпись, текущее, всего
     busy = Signal(bool, str)                # занят?, описание задачи
+    queue = Signal(object)                  # очередь отправки (sync.queue_listener)
 
 
 class Worker:
@@ -34,6 +35,7 @@ class Worker:
         self._thread = threading.Thread(target=self._run, name="tgvc-worker", daemon=True)
         self._thread.start()
         sync.progress_factory = self._progress_for
+        sync.queue_listener = self.bridge.queue.emit
 
     # ---- вызывается из главного потока --------------------------------------------
 
@@ -83,6 +85,9 @@ class Worker:
 
     def _progress_for(self, label: str):
         def cb(cur, total):
+            if sync.cancel_event.is_set():  # «Остановить» в очереди — прервать и текущий файл
+                raise sync.PushCancelled("Отправка остановлена. Уже отправленные файлы сохранены — "
+                                         "следующая отправка продолжится с этого места.")
             self.bridge.progress.emit(label, int(cur), int(total or 0))
         return cb
 

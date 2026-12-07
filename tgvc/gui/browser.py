@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 from PySide6.QtCore import QFile, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QPainter, QPixmap
+from PySide6.QtGui import QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QMenu, QMessageBox, QPushButton, QScrollArea, QToolButton, QVBoxLayout,
                                QWidget)
@@ -191,8 +191,15 @@ class ProjectBrowser(QWidget):
         # ---- навигация ---------------------------------------------------------------
         nav = QHBoxLayout()
         nav.setSpacing(4)
+        # «Назад» / «Вперёд» по папкам проекта (как в проводнике); видны, когда есть куда вернуться
         self.btn_back = self._tool("back", "", self.go_back)
         self.btn_fwd = self._tool("forward", "", self.go_forward)
+        for b, tip in ((self.btn_back, tr("Назад к предыдущей папке (Alt+←)")),
+                       (self.btn_fwd, tr("Вперёд (Alt+→)"))):
+            b.setObjectName("navArrow")
+            b.setToolTip(tip)
+        QShortcut(QKeySequence("Alt+Left"), self, self.go_back)
+        QShortcut(QKeySequence("Alt+Right"), self, self.go_forward)
         nav.addWidget(self.btn_back)
         nav.addWidget(self.btn_fwd)
         nav.addSpacing(8)
@@ -495,6 +502,9 @@ class ProjectBrowser(QWidget):
             self.crumbs.addWidget(b)
         self.btn_back.setEnabled(bool(self.back_stack))
         self.btn_fwd.setEnabled(bool(self.fwd_stack))
+        show = bool(self.back_stack or self.fwd_stack)  # в начале — без «пустых» стрелок
+        self.btn_back.setVisible(show)
+        self.btn_fwd.setVisible(show)
 
     def navigate(self, rel: str, record: bool = True):
         if record and rel != self.cwd:
@@ -549,9 +559,10 @@ class ProjectBrowser(QWidget):
         m.exec(gpos)
 
     def _file_history(self, rel: str):
-        dlg = FileHistoryDialog(self.root, rel, self)
+        dlg = FileHistoryDialog(self.root, rel, self, worker=self.worker)
         dlg.restored.connect(self._done)
         dlg.exec()
+        self.refresh()
 
     def _rename(self, it):
         old = Path(self.root) / it["rel"]
@@ -655,6 +666,9 @@ class ProjectBrowser(QWidget):
         self.refresh()
 
     def _error(self, e):
+        if isinstance(e, sync.PushCancelled):  # остановили сами — не ошибка
+            self._done(str(e))
+            return
         dialogs.warning(self, tr("Ошибка"), friendly_error(e))
         self.refresh()
 

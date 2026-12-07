@@ -227,6 +227,7 @@ class SettingsPage(QWidget):
         left.addWidget(self._projects_card())
         left.addWidget(self._appearance_card())
         left.addStretch(1)
+        right.addWidget(self._pro_card())
         right.addWidget(self._about_card())
         right.addWidget(self._data_card())
         right.addStretch(1)
@@ -414,6 +415,63 @@ class SettingsPage(QWidget):
         self.restart_row.setVisible(theme.resolve() != theme.current or i18n.resolve() != i18n.current)
 
     # ---- о программе ----------------------------------------------------------------------
+
+    # ---- T-Hub Pro ------------------------------------------------------------------------------
+
+    def _pro_card(self) -> Card:
+        c = Card("star", "T-Hub Pro", tr("Без рекламы — подписка или разовая покупка"))
+        c.rows.setContentsMargins(52, 10, 0, 4)
+        self.pro_status = _label("", "muted")
+        c.add(self.pro_status)
+        r = QHBoxLayout()
+        r.setContentsMargins(0, 8, 0, 4)
+        self.btn_pro = QPushButton()
+        self.btn_pro.clicked.connect(lambda: self.window().show_pro())
+        r.addWidget(self.btn_pro)
+        r.addSpacing(12)
+        self.btn_unlink = QPushButton(tr("Отвязать от компьютера"))
+        self.btn_unlink.setObjectName("dangerLink")
+        self.btn_unlink.setCursor(Qt.PointingHandCursor)
+        self.btn_unlink.clicked.connect(self._unlink_pro)
+        r.addWidget(self.btn_unlink)
+        r.addStretch(1)
+        c.rows.addLayout(r)
+        self.update_pro()
+        return c
+
+    def update_pro(self):
+        from .. import monetization as mz
+        lic = mz.load_license()
+        pro = mz.is_pro(lic)
+        if pro and lic.get("expires_at"):
+            from datetime import datetime
+            text = tr("Pro активен до {date}. Спасибо за поддержку!",
+                      date=datetime.fromtimestamp(lic["expires_at"]).strftime("%d.%m.%Y"))
+        elif pro:
+            text = tr("Pro активен навсегда. Спасибо за поддержку!")
+        else:
+            text = tr("Бесплатная версия: в боковой панели показывается небольшой баннер.")
+        self.pro_status.setText(text)
+        self.btn_pro.setText(tr("Подробнее") if pro else tr("Убрать рекламу…"))
+        self.btn_pro.setObjectName("" if pro else "accent")
+        self.btn_pro.style().unpolish(self.btn_pro)
+        self.btn_pro.style().polish(self.btn_pro)
+        self.btn_unlink.setVisible(bool(lic))
+
+    def _unlink_pro(self):
+        from .. import monetization as mz
+        from .ads import run_bg, tr_license
+        if dialogs.question(self, tr("Отвязать ключ?"),
+                            tr("Ключ освободится, и его можно будет активировать на другом компьютере. "
+                               "Здесь снова появится реклама.")) != dialogs.QMessageBox.Yes:
+            return
+
+        def done(_res, err):
+            if err:
+                dialogs.warning(self, tr("Ошибка"), tr_license(err))
+            self.window().pro_changed()
+
+        run_bg(mz.deactivate, done)
 
     def _about_card(self) -> Card:
         c = Card("info", tr("О программе"))

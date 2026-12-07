@@ -1,4 +1,4 @@
-"""Командная строка TGVC."""
+"""Командная строка T-Hub."""
 
 import argparse
 import difflib
@@ -68,7 +68,7 @@ def cmd_projects(a):
     try:
         projects = sync.list_projects(remote)
         if not projects:
-            print("В «Избранном» пока нет проектов TGVC.")
+            print("В «Избранном» пока нет проектов T-Hub.")
         for p in projects:
             print(f"{p['name']:<30} id {p['id']}  версия {p['version']}")
     finally:

@@ -72,6 +72,16 @@ class LocalRemote(Remote):
         (self.root / "files" / str(msg_id)).write_bytes(data)
         self._save(meta)
 
+    def delete_messages(self, msg_ids: list[int]) -> None:
+        meta = self._load()
+        for mid in msg_ids:
+            meta["messages"].pop(str(mid), None)
+            try:
+                (self.root / "files" / str(mid)).unlink()
+            except OSError:
+                pass
+        self._save(meta)
+
     def read_range(self, msg_id: int, offset: int, length: int) -> bytes:
         with open(self.root / "files" / str(msg_id), "rb") as f:
             f.seek(offset)

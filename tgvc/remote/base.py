@@ -1,6 +1,6 @@
 """Абстракция хранилища сообщений («Избранное»).
 
-TGVC требует от хранилища всего несколько операций: отправить файл с подписью,
+T-Hub требует от хранилища всего несколько операций: отправить файл с подписью,
 заменить файл в сообщении, найти сообщения по метке, прочитать диапазон байтов.
 Это позволяет тестировать всё локально (LocalRemote) и при желании добавить
 другие бэкенды.
@@ -62,6 +62,9 @@ class Remote:
         raise NotImplementedError
 
     def read_range(self, msg_id: int, offset: int, length: int) -> bytes:
+        raise NotImplementedError
+
+    def delete_messages(self, msg_ids: list[int]) -> None:
         raise NotImplementedError
 
     def download(self, msg_id: int, dest: str, progress: Progress = None) -> None:
