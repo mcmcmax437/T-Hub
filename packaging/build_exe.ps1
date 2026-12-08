@@ -30,6 +30,7 @@ if (Test-Path (Join-Path $root "tgvc\_embedded_api.py")) { $hidden += @("--hidde
     --icon (Join-Path $root "packaging\icon.ico") `
     --version-file (Join-Path $root "build\version_info.txt") `
     --add-data "$(Join-Path $root 'tgvc\gui\icon.png');tgvc\gui" `
+    --add-data "$(Join-Path $root 'PRIVACY.md');tgvc\gui" `
     --distpath (Join-Path $root "build\dist-new") `
     --workpath (Join-Path $root "build") `
     --specpath (Join-Path $root "build") `

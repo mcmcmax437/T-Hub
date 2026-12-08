@@ -177,7 +177,13 @@ def main() -> int:
 
         worker.submit(fn, done, lambda e: done(), tr("Сброс данных…"))
 
-    from .privacy import maybe_show_notice  # уведомление о конфиденциальности — один раз
+    from . import privacy
+
+    def maybe_show_notice(w):
+        """Политика конфиденциальности при первом запуске: принять / отклонить (отказ выключает статистику)."""
+        if privacy.maybe_show_notice(w) == "decline" and getattr(w, "settings", None):
+            w.settings.telemetry_sw.setChecked(False)
+
     if _needs_login():
         if not login():
             return 0

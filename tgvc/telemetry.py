@@ -22,6 +22,7 @@ from . import __version__, config
 ENDPOINT = "https://thub.tereshkovych.com.ua/v1"
 FLUSH_EVERY = 60.0
 MAX_QUEUE = 500
+POLICY_VERSION = 1   # редакция PRIVACY.md; при существенных изменениях увеличить — спросим согласие снова
 ALIVE_EVERY = 300.0  # с — как часто отмечать «сессия ещё идёт» (на случай аварийного закрытия)
 
 _lock = threading.Lock()
@@ -39,6 +40,24 @@ def endpoint() -> str:
 
 def enabled() -> bool:
     return bool(config.load_config().get("telemetry", True))
+
+
+def consented() -> bool | None:
+    """Выбор по текущей редакции политики: True — принята, False — отклонена, None — ещё не спрашивали.
+
+    Пока выбора нет, события копятся локально и не отправляются.
+    """
+    c = config.load_config().get("privacy_consent")
+    if isinstance(c, dict) and c.get("v", 0) >= POLICY_VERSION:
+        return bool(c.get("accepted"))
+    return None
+
+
+def set_consent(accepted: bool) -> None:
+    """Записать выбор. Отказ выключает статистику (её можно включить позже в Настройках)."""
+    config.update_config({"privacy_consent": {"v": POLICY_VERSION, "accepted": bool(accepted)}})
+    if not accepted:
+        set_enabled(False)
 
 
 def set_enabled(on: bool) -> None:
@@ -146,6 +165,8 @@ def flush(timeout: float = 10.0) -> bool:
 
 
 def _flush(timeout: float) -> bool:
+    if consented() is None:
+        return False  # пользователь ещё не ответил на политику конфиденциальности — ничего не отправляем
     with _lock:
         _load_queue()
         batch = _queue[:200]

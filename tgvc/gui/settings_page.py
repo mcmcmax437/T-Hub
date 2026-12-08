@@ -541,7 +541,7 @@ class SettingsPage(QWidget):
         pol.setObjectName("flat")
         pol.setCursor(Qt.PointingHandCursor)
         pol.setToolTip(privacy.PRIVACY_URL)
-        pol.clicked.connect(privacy.open_policy)
+        pol.clicked.connect(lambda _=False: privacy.open_policy(self.window()))
         row.addWidget(pol)
         row.addStretch(1)
         self.btn_forget = QPushButton(tr("Удалить мои данные с сервера"))
