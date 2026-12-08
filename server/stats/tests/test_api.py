@@ -84,9 +84,85 @@ def admin_login(c):
     assert c.post("/v1/admin/token", content=b"not json").status_code == 400
 
 
+def problem_reports(c, db):
+    """Отчёт о проблеме: сохраняется, текст и журнал уходят администратору, лимиты работают."""
+    import base64, gzip
+    import admin_auth, reports
+    msgs, docs, down = [], [], [False]
+    admin_auth._api = lambda method, *a, **kw: (None if down[0] else (msgs.append(kw) or {"message_id": 1}))         if method == "sendMessage" else None
+    reports._send_document = lambda chat, name, data, cap="": docs.append((chat, name, data)) or True
+    stats_app._hits.clear()
+    log = base64.b64encode(gzip.compress("2026-12-08 ERROR boom\nTraceback ...".encode())).decode()
+    p = {"install_id": "a" * 32, "app_version": "0.2.0", "os": "Windows 11", "lang": "uk",
+         "text": "Не отправляется папка", "contact": "@user1", "context": "Ошибка: OSError", "log": log}
+    r = c.post("/v1/report", json=p)
+    assert r.status_code == 200 and r.json()["delivered"], r.text
+    assert msgs[-1]["chat_id"] == 123456789 and "Не отправляется папка" in msgs[-1]["text"]
+    assert "@user1" in msgs[-1]["text"] and "OSError" in msgs[-1]["text"] and "UA" in msgs[-1]["text"]
+    assert docs[-1][0] == 123456789 and docs[-1][2].startswith(b"2026-12-08 ERROR boom")
+    # без журнала — только сообщение
+    n = len(docs)
+    assert c.post("/v1/report", json={**p, "log": None, "text": "second"}).json()["delivered"]
+    assert len(docs) == n
+    # Telegram недоступен — отчёт сохранён и уйдёт при повторе
+    down[0] = True
+    r = c.post("/v1/report", json={**p, "install_id": "b" * 32, "text": "offline"})
+    assert r.status_code == 200 and not r.json()["delivered"]
+    down[0] = False
+    reports.retry_unsent(db)
+    assert "offline" in msgs[-1]["text"]
+    with db.conn() as cn:
+        with cn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM reports WHERE sent = 0")
+            assert cur.fetchone()[0] == 0
+    # проверки входа
+    assert c.post("/v1/report", json={**p, "text": "   "}).status_code == 400
+    assert c.post("/v1/report", json={**p, "text": "x" * 4001}).status_code == 400
+    assert c.post("/v1/report", json={**p, "install_id": "zz"}).status_code == 400
+    assert c.post("/v1/report", json={**p, "log": "%%%"}).status_code == 400
+    big = base64.b64encode(gzip.compress(b"x" * (600 * 1024))).decode()
+    assert c.post("/v1/report", json={**p, "install_id": "c" * 32, "log": big}).status_code == 413
+    # не больше 3 отчётов в час с одной установки
+    codes = [c.post("/v1/report", json={**p, "install_id": "d" * 32}).status_code for _ in range(4)]
+    assert codes == [200, 200, 200, 429], codes
+
+
+def ip_and_forget(c, db):
+    """IP хранится отдельно и удаляется через 90 дней; /v1/forget стирает всё по ID установки."""
+    def count(sql, *a):
+        with db.conn() as cn:
+            with cn.cursor() as cur:
+                cur.execute(sql, a)
+                return cur.fetchone()[0]
+    iid = "e" * 32
+    stats_app._hits.clear()
+    assert c.post("/v1/events", json=payload(iid, [{"name": "app_start"}])).status_code == 200
+    assert count("SELECT COUNT(*) FROM install_ips WHERE install_id = %s", iid) == 1
+    assert c.post("/v1/events", json=payload(iid, [{"name": "commit"}])).status_code == 200
+    assert count("SELECT COUNT(*) FROM install_ips WHERE install_id = %s", iid) == 1   # тот же IP — одна строка
+    s = c.get("/v1/stats?days=30", headers=ADMIN).json()
+    assert "ip" not in str(s.keys()) and "testclient" not in str(s)                    # в сводке IP нет
+    # через 90 дней IP удаляется, события остаются
+    with db.conn() as cn:
+        with cn.cursor() as cur:
+            cur.execute("UPDATE install_ips SET last_seen = '2020-01-01 00:00:00' WHERE install_id = %s", (iid,))
+            cur.execute("UPDATE reports SET created = '2020-01-01 00:00:00'")
+    stats_app.cleanup()
+    assert count("SELECT COUNT(*) FROM install_ips WHERE install_id = %s", iid) == 0
+    assert count("SELECT COUNT(*) FROM events WHERE install_id = %s", iid) == 2
+    assert count("SELECT COUNT(*) FROM reports WHERE ip IS NOT NULL") == 0
+    # удалить мои данные
+    c.post("/v1/events", json=payload(iid, [{"name": "commit"}]))
+    r = c.post("/v1/forget", json={"install_id": iid})
+    assert r.status_code == 200 and r.json()["deleted"]["events"] == 3, r.text
+    for t in ("events", "installs", "install_ips", "reports"):
+        assert count(f"SELECT COUNT(*) FROM {t} WHERE install_id = %s", iid) == 0, t
+    assert c.post("/v1/forget", json={"install_id": "bad"}).status_code == 400
+
+
 def main():
     db = DB(os.environ["DB_URL"])
-    assert migrate(db, log=lambda *_: None) == ["001_init.sql", "002_admin_sessions.sql"]
+    assert migrate(db, log=lambda *_: None) == ["001_init.sql", "002_admin_sessions.sql", "003_reports.sql", "004_ip_security.sql"]
     assert migrate(db, log=lambda *_: None) == []  # повторно — ничего
     stats_app.country_of = lambda ip: "UA"
     c = TestClient(stats_app.app)
@@ -138,6 +214,8 @@ def main():
     codes = [c.post("/v1/events", json=payload(a, [{"name": "app_start"}])).status_code for _ in range(35)]
     assert codes.count(429) == 5, codes
     admin_login(c)
+    problem_reports(c, db)
+    ip_and_forget(c, db)
     print("СЕРВИС СТАТИСТИКИ: ВСЕ ТЕСТЫ ПРОЙДЕНЫ")
 
 

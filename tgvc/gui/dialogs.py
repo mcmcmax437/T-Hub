@@ -143,9 +143,19 @@ def question(parent, title: str, text: str, buttons=None, default=None) -> QMess
 
 
 def warning(parent, title: str, text: str, *_) -> QMessageBox.StandardButton:
-    d = StyledDialog(parent, title, "error" if source_of(title).startswith("Ошибка") else "warn", text)
+    is_error = source_of(title).startswith("Ошибка")
+    d = StyledDialog(parent, title, "error" if is_error else "warn", text)
+    want_report = []
+    if is_error:  # ошибка — предложить отправить отчёт разработчику
+        rep = QPushButton(tr("Сообщить о проблеме…"))
+        rep.setAutoDefault(False)
+        rep.clicked.connect(lambda: (want_report.append(True), d.accept()))
+        d.buttons.addWidget(rep)
     d.add_button("OK", QMessageBox.Ok, "accent").setFocus()
     d.exec()
+    if want_report:
+        from .report_dialog import open_report
+        open_report(parent, text)
     return QMessageBox.Ok
 
 

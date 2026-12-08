@@ -18,7 +18,8 @@ from .painting import icon
 REPO_URL = "https://github.com/mcmcmax437/T-Hub"
 LINKS = (("book", tr("Документация"), REPO_URL + "#readme"),
          ("github", "GitHub", REPO_URL),
-         ("warn", tr("Сообщить о проблеме"), REPO_URL + "/issues/new"))
+         ("shield", tr("Политика конфиденциальности"), REPO_URL + "/blob/main/PRIVACY.md"),
+         ("warn", tr("Сообщить о проблеме"), "action:report"))  # окно отчёта → разработчику в Telegram
 
 SORTS = (("recent", tr("Недавно открытые")), ("name", tr("По названию")), ("modified", tr("По дате изменения")))
 
@@ -500,28 +501,55 @@ class SettingsPage(QWidget):
             b.setIcon(icon(ic, theme.TEXT, 18))
             b.setIconSize(QSize(18, 18))
             b.setCursor(Qt.PointingHandCursor)
-            b.setToolTip(url)
-            b.clicked.connect(lambda _=False, u=url: QDesktopServices.openUrl(QUrl(u)))
+            if url == "action:report":
+                from .report_dialog import open_report
+                b.clicked.connect(lambda _=False: open_report(self.window()))
+            else:
+                b.setToolTip(url)
+                b.clicked.connect(lambda _=False, u=url: QDesktopServices.openUrl(QUrl(u)))
             r = QHBoxLayout()
             r.setContentsMargins(0, 0, 0, 0)
             r.addWidget(b, 1)
-            ext = QLabel()
-            ext.setPixmap(icon("external", theme.MUTED, 16).pixmap(16, 16))
-            r.addWidget(ext)
+            if not url.startswith("action:"):
+                ext = QLabel()
+                ext.setPixmap(icon("external", theme.MUTED, 16).pixmap(16, 16))
+                r.addWidget(ext)
             c.rows.addLayout(r)
         return c
 
-    # ---- анонимная статистика ----------------------------------------------------------------
+    # ---- статистика и конфиденциальность -----------------------------------------------------
 
     def _privacy_card(self) -> Card:
         from .. import telemetry
-        c = Card("chart", tr("Анонимная статистика"), tr("Помогает понять, что улучшать в T-Hub"))
+        from . import privacy
+        c = Card("chart", tr("Статистика использования"), tr("Помогает понять, что улучшать в T-Hub"))
         self.telemetry_sw = Switch(telemetry.enabled())
         self.telemetry_sw.toggled.connect(telemetry.set_enabled)
         c.row(tr("Отправлять статистику использования"), self.telemetry_sw,
               tr("Страна, версия, запуски и время в приложении, какие функции используются, округлённые "
                  "объёмы и типы ошибок. Никогда — имена файлов и проектов, содержимое, номер телефона "
-                 "или аккаунт Telegram."), sep=False)
+                 "или аккаунт Telegram. IP-адрес сервер хранит 90 дней только для защиты от злоупотреблений."),
+              sep=False)
+        iid = _label(tr("ID установки: {id}", id=telemetry.install_id()), "muted")
+        iid.setStyleSheet("font-size: 9pt;")
+        iid.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        iid.setToolTip(tr("Укажите его в запросе о ваших данных"))
+        c.add(iid)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 8, 0, 0)
+        pol = QPushButton(tr("Политика конфиденциальности"))
+        pol.setObjectName("flat")
+        pol.setCursor(Qt.PointingHandCursor)
+        pol.setToolTip(privacy.PRIVACY_URL)
+        pol.clicked.connect(privacy.open_policy)
+        row.addWidget(pol)
+        row.addStretch(1)
+        self.btn_forget = QPushButton(tr("Удалить мои данные с сервера"))
+        self.btn_forget.setObjectName("dangerLink")
+        self.btn_forget.setCursor(Qt.PointingHandCursor)
+        self.btn_forget.clicked.connect(lambda _=False: privacy.forget_my_data(self.window()))
+        row.addWidget(self.btn_forget)
+        c.rows.addLayout(row)
         self.admin_status = _label("", "muted")
         self.admin_status.setStyleSheet("font-size: 9pt;")
         c.add(self.admin_status)

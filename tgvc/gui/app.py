@@ -31,8 +31,10 @@ def _needs_login() -> bool:
 def _prepare_process() -> None:
     # В оконном режиме (pythonw / .exe) у процесса нет консоли: sys.stdout = None,
     # и любой print упал бы. Пишем вывод и ошибки в журнал ~/.tgvc/tgvc-gui.log.
+    from .. import applog
+    applog.setup()  # журнал с метками времени и перехватом падений — для отчётов о проблемах
     if sys.stdout is None or sys.stderr is None:
-        log = open(config.home() / "tgvc-gui.log", "a", encoding="utf-8", buffering=1)
+        log = open(applog.path(), "a", encoding="utf-8", buffering=1)
         sys.stdout = sys.stdout or log
         sys.stderr = sys.stderr or log
     if sys.platform == "win32":
@@ -175,22 +177,24 @@ def main() -> int:
 
         worker.submit(fn, done, lambda e: done(), tr("Сброс данных…"))
 
+    from .privacy import maybe_show_notice  # уведомление о конфиденциальности — один раз
     if _needs_login():
         if not login():
             return 0
         main_window().show()
+        QTimer.singleShot(400, lambda: maybe_show_notice(win))
     else:
         main_window().show()
         check_session()
         from .encryption import ask_once  # входили раньше, чем появился выбор, — спросить один раз
         win.check_license()
-        QTimer.singleShot(400, lambda: ask_once(win, worker))
+        QTimer.singleShot(400, lambda: (maybe_show_notice(win), ask_once(win, worker)))
     _start_telemetry(app)
     return app.exec()
 
 
 def _start_telemetry(app) -> None:
-    """Анонимная статистика: запуск/длительность сессии (выключается в Настройках)."""
+    """Статистика использования: запуск/длительность сессии (выключается в Настройках)."""
     from .. import monetization, telemetry
     try:
         telemetry.start_session(encrypted=encryption_on(), pro=monetization.is_pro(),

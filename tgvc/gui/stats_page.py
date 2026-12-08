@@ -24,6 +24,7 @@ FEATURES = {
     "autosync_run": "Автосинхронизация сработала", "theme_switch": "Смена темы",
     "folder_filter": "Фильтр в папке", "folder_sort": "Сортировка в папке", "upload_stopped": "Остановка загрузки",
     "pro_activated": "Активация Pro",
+    "report_sent": "Отчёт о проблеме",
 }
 
 

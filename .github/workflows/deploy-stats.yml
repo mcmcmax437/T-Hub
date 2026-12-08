@@ -57,6 +57,6 @@ jobs:
           USER_NAME: ${{ secrets.VPS_USER }}
         run: |
           tar -czf - -C server/stats --exclude tests --exclude deploy . \
-            | ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "${USER_NAME:-root}@$HOST"
+            | ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -T                 "${USER_NAME:-root}@$HOST" /usr/src/T-Hub-data-collection/deploy.sh
       - name: Health check
         run: curl -fsS https://thub.tereshkovych.com.ua/v1/health

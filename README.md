@@ -53,10 +53,14 @@ You decide how the data is stored:
 - **Dark / light theme** with a slider in the header (smooth switch, no restart), four interface languages, button press animations, password
   fields with a show / hide toggle.
 - **Command line** — every operation is also available as `tgvc <command>`.
-- **Anonymous usage statistics** — country (derived from IP on the server; the IP itself is not
-  stored), app version, launches, time in the app, which features are used, rounded sizes and
+- **Report a problem** — Settings → Report an issue, or the button in any error dialog: describe
+  what happened, optionally attach the app log (you can view it first; your home folder and Windows
+  user name are hidden) and send it straight to the developer.
+- **Usage statistics** — country (derived from IP on the server; the IP itself is kept for 90 days
+  only to protect against abuse), app version, launches, time in the app, which features are used, rounded sizes and
   error types. Never file or project names, contents, phone number or Telegram account. On by
-  default; turn it off in Settings → Anonymous statistics. Server code: `server/stats`.
+  default; turn it off in Settings → Usage statistics, where you can also delete everything the server
+  holds for your install. See the [Privacy Policy](PRIVACY.md). Server code: `server/stats`.
   The statistics dashboard opens only for the administrator's Telegram account: the app checks
   a salted scrypt hash of the account ID and @username (both must match) locally; the server then sends a one-time
   code to the administrator's chat through a bot, and the app reads it there and deletes it — no passwords, and regular users' IDs never leave the PC.

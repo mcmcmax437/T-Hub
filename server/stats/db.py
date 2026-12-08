@@ -78,6 +78,14 @@ class _SqliteCursor:
     def fetchall(self):
         return self.cur.fetchall()
 
+    @property
+    def lastrowid(self):
+        return self.cur.lastrowid
+
+    @property
+    def rowcount(self):
+        return self.cur.rowcount
+
     def fetchone(self):
         return self.cur.fetchone()
 

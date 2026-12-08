@@ -1,9 +1,10 @@
-"""Анонимная статистика использования T-Hub (можно выключить в Настройках).
+"""Статистика использования T-Hub (можно выключить в Настройках). Подробно — PRIVACY.md.
 
 Что отправляется: случайный ID установки (не связан с аккаунтом Telegram), версии T-Hub и Windows,
 язык, тема, названия использованных функций, округлённые объёмы («100–1000 файлов»), тип ошибки
 и длительность сессии. Никогда не отправляются: имена файлов, папок и проектов, содержимое,
-номер телефона, имя или ID аккаунта. Страну сервер определяет по IP и сам IP не хранит.
+номер телефона, имя или ID аккаунта. Страну сервер определяет по IP; сам IP хранится 90 дней
+только для защиты от злоупотреблений. forget() удаляет с сервера все данные этой установки.
 
 События копятся в очереди (в памяти и в файле) и уходят пачкой раз в минуту в фоновом потоке —
 работа приложения от этого не зависит; без сети очередь просто ждёт.
@@ -165,6 +166,25 @@ def _flush(timeout: float) -> bool:
             del _queue[:len(batch)]
             _save_queue()
     return ok
+
+
+def forget(timeout: float = 15.0) -> dict:
+    """Удалить с сервера все данные этой установки и очистить локальную очередь. Бросает исключение при ошибке."""
+    with _flush_lock:
+        req = urllib.request.Request(endpoint() + "/forget", data=json.dumps({"install_id": install_id()}).encode(),
+                                     headers={"Content-Type": "application/json",
+                                              "User-Agent": f"T-Hub/{__version__}"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                res = json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as err:
+            raise RuntimeError(f"Сервер ответил ошибкой {err.code}") from None
+        except OSError as err:
+            raise RuntimeError(f"Нет связи с сервером: {getattr(err, 'reason', err)}") from None
+        with _lock:
+            _queue.clear()
+            _save_queue()
+    return res
 
 
 # ---- сессия ----------------------------------------------------------------------------------

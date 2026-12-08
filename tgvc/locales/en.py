@@ -698,18 +698,42 @@ T = {
     # ---- анонимная статистика и страница администратора ----
     'Статистика':
         'Statistics',
-    'Анонимная статистика':
-        'Anonymous statistics',
+    'Статистика использования':
+        'Usage statistics',
     'Помогает понять, что улучшать в T-Hub':
         'Helps us understand what to improve in T-Hub',
     'Отправлять статистику использования':
         'Send usage statistics',
-    'Страна, версия, запуски и время в приложении, какие функции используются, округлённые объёмы и типы ошибок. Никогда — имена файлов и проектов, содержимое, номер телефона или аккаунт Telegram.':
-        'Country, version, launches and time in the app, which features are used, rounded sizes and error types. Never file or project names, contents, phone number or Telegram account.',
+    'Страна, версия, запуски и время в приложении, какие функции используются, округлённые объёмы и типы ошибок. Никогда — имена файлов и проектов, содержимое, номер телефона или аккаунт Telegram. IP-адрес сервер хранит 90 дней только для защиты от злоупотреблений.':
+        'Country, version, launches and time in the app, which features are used, rounded sizes and error types. Never file or project names, contents, phone number or Telegram account. The server keeps the IP address for 90 days, only to protect against abuse.',
     'Нет связи с сервером статистики.':
         "Can't reach the statistics server.",
     'Сервер статистики ответил ошибкой {code}.':
         'The statistics server returned error {code}.',
+    'T-Hub отправляет статистику использования: версию, запуски, какие функции используются, округлённые объёмы и типы ошибок. Ваши файлы и данные Telegram никуда не отправляются. Для защиты от злоупотреблений сервер хранит IP-адрес 90 дней. Статистику можно выключить, а данные — удалить в Настройках.':
+        'T-Hub sends usage statistics: version, launches, which features are used, rounded sizes and error types. Your files and Telegram data are never sent. To protect against abuse, the server keeps the IP address for 90 days. You can turn statistics off and delete the data in Settings.',
+    'Конфиденциальность':
+        'Privacy',
+    'Политика конфиденциальности':
+        'Privacy policy',
+    'Понятно':
+        'Got it',
+    'Удалить мои данные с сервера?':
+        'Delete my data from the server?',
+    'С сервера статистики будут удалены все события, IP-адреса и отчёты этого компьютера. Ваши проекты и файлы в Telegram это не затронет.':
+        'All events, IP addresses and reports of this computer will be deleted from the statistics server. Your projects and files in Telegram are not affected.',
+    'Данные удалены':
+        'Data deleted',
+    'Данные этого компьютера удалены с сервера. Если статистика включена, новые события будут собираться заново — её можно выключить выше.':
+        "This computer's data has been deleted from the server. If statistics are on, new events will be collected again — you can turn them off above.",
+    'Не удалось удалить данные':
+        "Couldn't delete the data",
+    'ID установки: {id}':
+        'Install ID: {id}',
+    'Укажите его в запросе о ваших данных':
+        'Include it in any request about your data',
+    'Удалить мои данные с сервера':
+        'Delete my data from the server',
     'Неизвестно':
         'Unknown',
     'Обновить':
@@ -800,4 +824,45 @@ T = {
         'No access to statistics.',
     'Доступ к статистике истёк — он восстановится при следующем входе.':
         'Access to statistics has expired — it will be restored next time you sign in.',
+    # ---- отчёт о проблеме ----
+    'Сообщить о проблеме…':
+        'Report an issue…',
+    'Опишите, что случилось и что вы делали перед этим. Отчёт получит разработчик T-Hub.':
+        'Describe what happened and what you were doing before it. The report goes to the T-Hub developer.',
+    'Например: нажал «Синхронизировать», появилась ошибка, файлы не отправились.':
+        "For example: I clicked “Sync”, an error appeared and the files weren't uploaded.",
+    'Как с вами связаться (необязательно): @тег в Telegram или e-mail':
+        'How to reach you (optional): Telegram @username or e-mail',
+    'Приложить журнал приложения':
+        'Attach the app log',
+    'Посмотреть':
+        'View',
+    'Отправить':
+        'Send',
+    'Журнал приложения':
+        'App log',
+    'Так журнал будет выглядеть в отчёте (последние записи).':
+        'This is how the log will look in the report (latest entries).',
+    'Отправка…':
+        'Sending…',
+    'Журнал пуст.':
+        'The log is empty.',
+    'Опишите проблему хотя бы парой слов.':
+        'Please describe the problem in at least a few words.',
+    'Отчёт отправлен':
+        'Report sent',
+    'Спасибо! Отчёт №{n} получен — разработчик разберётся с проблемой.':
+        'Thank you! Report #{n} has been received — the developer will look into it.',
+    'Также отправятся версия T-Hub и Windows, язык и тема. В журнале могут быть названия файлов и папок; домашняя папка и имя пользователя Windows скрыты.':
+        'The T-Hub and Windows versions, language and theme are sent too. The log may contain file and folder names; your home folder and Windows user name are hidden.',
+    'К отчёту будет приложен текст ошибки:':
+        'The error text will be attached to the report:',
+    'Слишком много отчётов подряд. Попробуйте через час.':
+        'Too many reports in a row. Please try again in an hour.',
+    'Сервер не принял отчёт (ошибка {code}).':
+        "The server didn't accept the report (error {code}).",
+    'Нет связи с сервером. Проверьте интернет и попробуйте ещё раз.':
+        "Can't reach the server. Check your internet connection and try again.",
+    'Отчёт о проблеме':
+        'Problem report',
 }

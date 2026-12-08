@@ -4,10 +4,13 @@ POST /v1/events  — приложение присылает пачку собы
 GET  /v1/stats   — сводка, только администратору (Authorization: Bearer <токен сессии или ключ>)
 GET  /v1/admin/hint, POST /v1/admin/challenge, POST /v1/admin/token — вход администратора
                     через его Telegram-аккаунт (см. admin_auth.py)
+POST /v1/report  — отчёт о проблеме от пользователя (доставляется администратору через бота)
 GET  /v1/health  — проверка, что сервис жив (для деплоя)
 
 Личные данные не принимаются: только случайный ID установки, версии, язык, тема, названия
-функций и округлённые объёмы. IP используется лишь для определения страны и не сохраняется.
+функций и округлённые объёмы. Страна определяется по IP. Сам IP хранится IP_RETENTION_DAYS (90)
+дней отдельно (install_ips) — только для защиты от злоупотреблений, в сводке не используется.
+POST /v1/forget удаляет все данные установки по её ID.
 """
 
 import asyncio
@@ -30,6 +33,7 @@ from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.concurrency import run_in_threadpool  # noqa: E402
 
 import admin_auth  # noqa: E402
+import reports  # noqa: E402
 from db import DB  # noqa: E402
 from settings import load_env  # noqa: E402
 
@@ -39,6 +43,7 @@ MAX_BODY = 64 * 1024
 MAX_EVENTS = 200
 RATE = 30                 # запросов в минуту с одного адреса
 RETENTION_DAYS = int(os.environ.get("RETENTION_DAYS", "365"))
+IP_RETENTION_DAYS = int(os.environ.get("IP_RETENTION_DAYS", "90"))   # IP — только для защиты, см. PRIVACY.md
 
 RE_ID = re.compile(r"^[0-9a-f]{32}$")
 RE_NAME = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
@@ -252,12 +257,42 @@ def summary(days: int) -> dict:
     return out
 
 
+def remember_ip(iid: str, ip: str) -> None:
+    """IP установки — для защиты от злоупотреблений; срок хранения отсчитывается от последнего обращения."""
+    if not RE_ID.match(iid) or not ip:
+        return
+    ip, now = ip[:45], _fmt(_now())
+    d = db()
+    with d.conn() as c:
+        with c.cursor() as cur:
+            cur.execute("UPDATE install_ips SET last_seen = %s WHERE install_id = %s AND ip = %s", (now, iid, ip))
+            if cur.rowcount == 0:
+                cur.execute("INSERT INTO install_ips (install_id, ip, first_seen, last_seen) VALUES (%s, %s, %s, %s)",
+                            (iid, ip, now, now))
+
+
+def forget(iid: str) -> dict:
+    """Удалить все данные установки (право на удаление): события, установку, IP, отчёты."""
+    out = {}
+    d = db()
+    with d.conn() as c:
+        with c.cursor() as cur:
+            for table in ("events", "install_ips", "reports", "installs"):
+                cur.execute(f"DELETE FROM {table} WHERE install_id = %s", (iid,))
+                out[table] = max(cur.rowcount, 0)
+    return out
+
+
 def cleanup() -> None:
     d = db()
     with d.conn() as c:
         with c.cursor() as cur:
             cur.execute("DELETE FROM events WHERE ts < %s", (_fmt(_now() - timedelta(days=RETENTION_DAYS)),))
             cur.execute("DELETE FROM admin_sessions WHERE expires < %s", (_fmt(_now()),))
+            ip_cut = _fmt(_now() - timedelta(days=IP_RETENTION_DAYS))
+            cur.execute("DELETE FROM install_ips WHERE last_seen < %s", (ip_cut,))
+            cur.execute("UPDATE reports SET ip = NULL WHERE created < %s AND ip IS NOT NULL", (ip_cut,))
+    reports.cleanup(d)
 
 
 # ---- приложение ----------------------------------------------------------------------------
@@ -265,12 +300,16 @@ def cleanup() -> None:
 @asynccontextmanager
 async def lifespan(_app):
     async def loop():
+        last_cleanup = 0.0
         while True:
             try:
-                await run_in_threadpool(cleanup)
+                if time.time() - last_cleanup > 24 * 3600:
+                    await run_in_threadpool(cleanup)
+                    last_cleanup = time.time()
+                await run_in_threadpool(reports.retry_unsent, db())  # недоставленные отчёты — раз в час
             except Exception:  # noqa: BLE001
                 pass
-            await asyncio.sleep(24 * 3600)
+            await asyncio.sleep(3600)
     task = asyncio.create_task(loop())
     yield
     task.cancel()
@@ -299,6 +338,7 @@ async def events(request: Request):
     if not isinstance(payload, dict):
         raise HTTPException(400, "bad json")
     n = await run_in_threadpool(store, payload, country_of(ip))
+    await run_in_threadpool(remember_ip, str(payload.get("install_id", "")), ip)
     return {"stored": n}
 
 
@@ -341,3 +381,45 @@ async def admin_token(request: Request):
     if not admin_auth.redeem(cid, code):
         raise HTTPException(403, "wrong or expired code")
     return await run_in_threadpool(issue_session)
+
+
+# ---- отчёты о проблемах ------------------------------------------------------------------------
+
+@app.post("/v1/report")
+async def report(request: Request):
+    ip = client_ip(request)
+    if not rate_ok(ip):
+        raise HTTPException(429, "too many requests")
+    body = await request.body()
+    if len(body) > 900 * 1024:
+        raise HTTPException(413, "too large")
+    try:
+        payload = json.loads(body)
+        if not isinstance(payload, dict):
+            raise ValueError
+    except ValueError:
+        raise HTTPException(400, "bad json")
+    try:
+        r = reports.validate(payload)
+    except reports.Bad as e:
+        raise HTTPException(e.status, e.reason)
+    d = db()
+    rid = await run_in_threadpool(reports.store, d, r, country_of(ip), ip)
+    sent = await run_in_threadpool(reports.deliver, d, rid)
+    return {"id": rid, "delivered": sent}
+
+
+# ---- удаление данных по запросу пользователя -----------------------------------------------------
+
+@app.post("/v1/forget")
+async def forget_install(request: Request):
+    if not rate_ok(client_ip(request)):
+        raise HTTPException(429, "too many requests")
+    body = await request.body()
+    try:
+        iid = str(json.loads(body).get("install_id", "")) if len(body) <= 1024 else ""
+    except (ValueError, AttributeError):
+        raise HTTPException(400, "bad json")
+    if not RE_ID.match(iid):
+        raise HTTPException(400, "bad install_id")
+    return {"deleted": await run_in_threadpool(forget, iid)}

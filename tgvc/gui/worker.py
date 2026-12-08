@@ -8,7 +8,6 @@ event loop'ом Telethon и единственным подключением к
 import asyncio
 import queue
 import threading
-import traceback
 from typing import Callable
 
 from PySide6.QtCore import QObject, Signal
@@ -99,8 +98,9 @@ class Worker:
                 result = fn()
                 self.bridge.done.emit((on_ok, on_err), result, None)
             except Exception as e:  # noqa: BLE001 — показываем пользователю
+                from .. import applog
+                applog.exception(e, label or getattr(fn, "__name__", "operation"))
                 if not getattr(e, "__module__", "").startswith("tgvc"):
-                    traceback.print_exc()
                     # сетевые сбои: следующее обращение переподключится
                     if "connect" in str(e).lower() or isinstance(e, (ConnectionError, OSError)):
                         self.reset_remote()
