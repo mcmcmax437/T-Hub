@@ -1,0 +1,62 @@
+# Автодеплой сервиса статистики на VPS.
+# Срабатывает, когда в main меняется server/stats/** (или вручную: Actions → Run workflow).
+# Сначала тесты (SQLite), затем архив отправляется на сервер ключом, которому разрешено только
+# запустить /usr/src/T-Hub-data-collection/deploy.sh: тот ставит зависимости, применяет новые миграции базы
+# (server/stats/migrations/00N_*.sql), перезапускает службу и откатывается, если она не поднялась.
+#
+# Секреты репозитория (Settings → Secrets and variables → Actions):
+#   VPS_HOST             — 173.242.52.16
+#   VPS_USER             — root (ключ деплоя записан в authorized_keys root с ограничением command=)
+#   VPS_SSH_PRIVATE_KEY  — приватная часть ОТДЕЛЬНОГО ключа деплоя (не личного): этот ключ может только
+#                          передать архив в deploy.sh — ни консоли, ни других команд.
+# Публичный ключ сервера (не секрет) закреплён ниже в VPS_HOST_KEY — защита от подмены сервера.
+name: Deploy stats server
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "server/stats/**"
+      - ".github/workflows/deploy-stats.yml"
+  workflow_dispatch:
+
+env:
+  VPS_HOST_KEY: "173.242.52.16 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDfyyvVtOeo5PhXQUyOs2es57TGeQQ0BXjF2UTkN5+tU"
+
+concurrency:
+  group: deploy-stats
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - run: pip install -r server/stats/requirements.txt httpx
+      - run: python server/stats/tests/test_api.py
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: SSH key
+        env:
+          KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy
+          chmod 600 ~/.ssh/deploy
+          printf '%s\n' "$VPS_HOST_KEY" > ~/.ssh/known_hosts
+      - name: Deploy
+        env:
+          HOST: ${{ secrets.VPS_HOST }}
+          USER_NAME: ${{ secrets.VPS_USER }}
+        run: |
+          tar -czf - -C server/stats --exclude tests --exclude deploy . \
+            | ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "${USER_NAME:-root}@$HOST"
+      - name: Health check
+        run: curl -fsS https://thub.tereshkovych.com.ua/v1/health

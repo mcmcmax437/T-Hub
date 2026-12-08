@@ -131,6 +131,13 @@ class TelegramRemote(Remote):
         m = self.client.send_message(ME, text, parse_mode=None, link_preview=False)
         return m.id
 
+    def bot_messages(self, username: str, limit: int = 5) -> list[dict]:
+        return [{"id": m.id, "text": m.message or "", "ts": m.date.timestamp() if m.date else 0}
+                for m in self.client.get_messages(username, limit=limit) if not m.out]
+
+    def delete_chat_messages(self, username: str, ids: list[int]) -> None:
+        self.client.delete_messages(username, ids, revoke=True)
+
     def send_file(self, path: str, filename: str, caption: str, progress: Progress = None) -> int:
         m = self.client.send_file(
             ME, path, caption=caption, parse_mode=None, force_document=True,

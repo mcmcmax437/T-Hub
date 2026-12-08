@@ -1,0 +1,224 @@
+"""Анонимная статистика использования T-Hub (можно выключить в Настройках).
+
+Что отправляется: случайный ID установки (не связан с аккаунтом Telegram), версии T-Hub и Windows,
+язык, тема, названия использованных функций, округлённые объёмы («100–1000 файлов»), тип ошибки
+и длительность сессии. Никогда не отправляются: имена файлов, папок и проектов, содержимое,
+номер телефона, имя или ID аккаунта. Страну сервер определяет по IP и сам IP не хранит.
+
+События копятся в очереди (в памяти и в файле) и уходят пачкой раз в минуту в фоновом потоке —
+работа приложения от этого не зависит; без сети очередь просто ждёт.
+"""
+
+import json
+import platform
+import threading
+import time
+import urllib.request
+import uuid
+
+from . import __version__, config
+
+ENDPOINT = "https://thub.tereshkovych.com.ua/v1"
+FLUSH_EVERY = 60.0
+MAX_QUEUE = 500
+ALIVE_EVERY = 300.0  # с — как часто отмечать «сессия ещё идёт» (на случай аварийного закрытия)
+
+_lock = threading.Lock()
+_flush_lock = threading.Lock()  # фоновая отправка и отправка при выходе не шлют одну пачку дважды
+_queue: list[dict] = []
+_loaded = False
+_thread: threading.Thread | None = None
+_stop = threading.Event()
+_session_start: float | None = None
+
+
+def endpoint() -> str:
+    return config.load_config().get("telemetry_url", ENDPOINT).rstrip("/")
+
+
+def enabled() -> bool:
+    return bool(config.load_config().get("telemetry", True))
+
+
+def set_enabled(on: bool) -> None:
+    config.update_config({"telemetry": bool(on)})
+    if not on:
+        with _lock:
+            _queue.clear()
+            _save_queue()
+
+
+def install_id() -> str:
+    iid = config.load_config().get("install_id")
+    if not iid or len(iid) != 32:
+        iid = uuid.uuid4().hex
+        config.update_config({"install_id": iid})
+    return iid
+
+
+# ---- округление объёмов ---------------------------------------------------------------------
+
+def bucket_count(n: int) -> str:
+    for lim, label in ((1, "0"), (10, "1-9"), (100, "10-99"), (1000, "100-999"), (10000, "1k-9.9k")):
+        if n < lim:
+            return label
+    return "10k+"
+
+
+def bucket_bytes(b: int) -> str:
+    mb = b / 1048576
+    for lim, label in ((1, "<1MB"), (10, "1-10MB"), (100, "10-100MB"), (1024, "100MB-1GB"), (10240, "1-10GB")):
+        if mb < lim:
+            return label
+    return "10GB+"
+
+
+# ---- очередь ---------------------------------------------------------------------------------
+
+def _queue_path():
+    return config.home() / "telemetry_queue.json"
+
+
+def _load_queue() -> None:
+    global _loaded
+    if _loaded:
+        return
+    _loaded = True
+    q = config.read_json(_queue_path(), []) or []
+    if isinstance(q, list):
+        _queue[:0] = [e for e in q if isinstance(e, dict)][-MAX_QUEUE:]
+
+
+def _save_queue() -> None:
+    try:
+        config.write_json(_queue_path(), _queue[-MAX_QUEUE:])
+    except OSError:
+        pass
+
+
+def track(name: str, num: int | float | None = None, **props) -> None:
+    """Записать событие (без сети — отправится позже). Безопасно вызывать из любого потока."""
+    try:
+        _track(name, num, props)
+    except Exception:  # noqa: BLE001 — статистика никогда не ломает работу приложения
+        pass
+
+
+def _track(name: str, num, props: dict) -> None:
+    if not enabled():
+        return
+    e = {"name": name, "ts": int(time.time())}
+    if props:
+        e["props"] = {k: (v if isinstance(v, (bool, int)) else str(v)[:48]) for k, v in props.items()}
+    if num is not None:
+        e["num"] = int(num)
+    with _lock:
+        _load_queue()
+        _queue.append(e)
+        del _queue[:-MAX_QUEUE]
+        _save_queue()
+
+
+def error(e: BaseException, where: str) -> None:
+    """Тип ошибки и место — без текста (в нём бывают пути и имена)."""
+    track("error", type=type(e).__name__, where=where)
+
+
+def _payload(events: list[dict]) -> dict:
+    cfg = config.load_config()
+    return {"install_id": install_id(), "app_version": __version__,
+            "os": f"{platform.system()} {platform.release()}"[:40],
+            "lang": str(cfg.get("language", "system"))[:8], "theme": str(cfg.get("theme", "system"))[:8],
+            "events": events}
+
+
+def flush(timeout: float = 10.0) -> bool:
+    """Отправить накопленное. True — очередь пуста."""
+    if not enabled():
+        return True
+    if not _flush_lock.acquire(timeout=timeout):
+        return False
+    try:
+        return _flush(timeout)
+    finally:
+        _flush_lock.release()
+
+
+def _flush(timeout: float) -> bool:
+    with _lock:
+        _load_queue()
+        batch = _queue[:200]
+    if not batch:
+        return True
+    req = urllib.request.Request(endpoint() + "/events", data=json.dumps(_payload(batch)).encode(),
+                                 headers={"Content-Type": "application/json", "User-Agent": f"T-Hub/{__version__}"},
+                                 method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            ok = 200 <= r.status < 300
+    except urllib.error.HTTPError as err:
+        ok = err.code == 400  # сервер отверг пачку как неверную — не повторять её вечно
+    except Exception:  # noqa: BLE001 — нет сети и т. п.: попробуем позже
+        return False
+    if ok:
+        with _lock:
+            del _queue[:len(batch)]
+            _save_queue()
+    return ok
+
+
+# ---- сессия ----------------------------------------------------------------------------------
+
+def _alive_path():
+    return config.home() / "telemetry_session.json"
+
+
+def start_session(**props) -> None:
+    """Запуск приложения: закрыть прошлую сессию, если она оборвалась, и начать новую."""
+    global _session_start, _thread
+    if not enabled():
+        return
+    prev = config.read_json(_alive_path(), None)
+    if isinstance(prev, dict) and prev.get("start") and prev.get("alive"):
+        dur = max(0, int(prev["alive"] - prev["start"]))
+        if dur:
+            track("session_end", num=dur, crashed=True)
+    _session_start = time.time()
+    _mark_alive()
+    track("app_start", **props)
+    if _thread is None:
+        _stop.clear()
+        _thread = threading.Thread(target=_loop, name="telemetry", daemon=True)
+        _thread.start()
+
+
+def _mark_alive() -> None:
+    if _session_start is not None:
+        try:
+            config.write_json(_alive_path(), {"start": _session_start, "alive": time.time()})
+        except OSError:
+            pass
+
+
+def end_session() -> None:
+    """Выход из приложения: длительность сессии и последняя быстрая попытка отправки."""
+    global _session_start
+    if _session_start is None:
+        return
+    track("session_end", num=int(time.time() - _session_start))
+    _session_start = None
+    try:
+        _alive_path().unlink()
+    except OSError:
+        pass
+    _stop.set()
+    flush(timeout=2.0)
+
+
+def _loop() -> None:
+    last_alive = time.monotonic()
+    while not _stop.wait(FLUSH_EVERY):
+        if time.monotonic() - last_alive >= ALIVE_EVERY:
+            _mark_alive()
+            last_alive = time.monotonic()
+        flush()

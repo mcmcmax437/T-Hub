@@ -1,0 +1,23 @@
+[Unit]
+Description=T-Hub anonymous usage statistics API
+After=network.target mysql.service
+
+[Service]
+Type=simple
+User=thub-stats
+Group=thub-stats
+WorkingDirectory=/usr/src/T-Hub-data-collection/app
+EnvironmentFile=/usr/src/T-Hub-data-collection/thub-stats.env
+ExecStart=/usr/src/T-Hub-data-collection/venv/bin/uvicorn app:app --host 127.0.0.1 --port 3040 --workers 1 --proxy-headers --no-server-header
+Restart=on-failure
+RestartSec=3
+# изоляция: сервис видит только свои файлы
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadOnlyPaths=/usr/src/T-Hub-data-collection
+MemoryMax=200M
+
+[Install]
+WantedBy=multi-user.target

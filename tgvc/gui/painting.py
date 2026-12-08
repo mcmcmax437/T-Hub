@@ -250,6 +250,30 @@ def icon(name: str, color: str | None = None, size: int = 18) -> QIcon:
     elif name == "forward":
         line(0.4, 0.25, 0.63, 0.5)
         line(0.63, 0.5, 0.4, 0.75)
+    elif name == "up":
+        line(0.5, 0.78, 0.5, 0.24)
+        line(0.28, 0.45, 0.5, 0.23)
+        line(0.72, 0.45, 0.5, 0.23)
+    elif name == "filter":
+        path = QPainterPath()
+        path.moveTo(s * 0.16, s * 0.24)
+        path.lineTo(s * 0.84, s * 0.24)
+        path.lineTo(s * 0.58, s * 0.54)
+        path.lineTo(s * 0.58, s * 0.8)
+        path.lineTo(s * 0.42, s * 0.72)
+        path.lineTo(s * 0.42, s * 0.54)
+        path.closeSubpath()
+        p.drawPath(path)
+    elif name == "sort":
+        line(0.18, 0.3, 0.6, 0.3)
+        line(0.18, 0.5, 0.48, 0.5)
+        line(0.18, 0.7, 0.36, 0.7)
+        line(0.76, 0.24, 0.76, 0.78)
+        line(0.66, 0.66, 0.76, 0.78)
+        line(0.86, 0.66, 0.76, 0.78)
+    elif name == "chevron":
+        line(0.4, 0.3, 0.6, 0.5)
+        line(0.6, 0.5, 0.4, 0.7)
     elif name == "more":
         p.setBrush(QColor(color))
         p.setPen(Qt.NoPen)
@@ -305,6 +329,12 @@ def icon(name: str, color: str | None = None, size: int = 18) -> QIcon:
         line(0.49, 0.5, 0.84, 0.5)
         line(0.72, 0.5, 0.72, 0.64)
         line(0.82, 0.5, 0.82, 0.6)
+    elif name == "chart":
+        line(0.16, 0.84, 0.84, 0.84)
+        line(0.28, 0.84, 0.28, 0.56)
+        line(0.44, 0.84, 0.44, 0.32)
+        line(0.6, 0.84, 0.6, 0.48)
+        line(0.76, 0.84, 0.76, 0.2)
     elif name == "phone":
         p.drawRoundedRect(QRectF(s * 0.3, s * 0.14, s * 0.4, s * 0.72), s * 0.08, s * 0.08)
         line(0.45, 0.76, 0.55, 0.76)

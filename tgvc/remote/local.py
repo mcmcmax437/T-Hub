@@ -35,6 +35,17 @@ class LocalRemote(Remote):
     def me(self) -> dict:
         return {"id": 0, "name": os.environ.get("USERNAME") or os.environ.get("USER") or "local"}
 
+    def bot_messages(self, username: str, limit: int = 5) -> list[dict]:
+        """Локальный режим (тесты): входящие от ботов лежат в inbox.json [{"bot", "id", "text", "ts"}]."""
+        from ..config import read_json
+        box = [m for m in (read_json(self.root / "inbox.json", []) or []) if m.get("bot") == username]
+        return sorted(box, key=lambda m: -m["id"])[:limit]
+
+    def delete_chat_messages(self, username: str, ids: list[int]) -> None:
+        from ..config import read_json, write_json
+        p = self.root / "inbox.json"
+        write_json(p, [m for m in (read_json(p, []) or []) if not (m.get("bot") == username and m["id"] in ids)])
+
     def search(self, tag: str) -> list[Message]:
         meta = self._load()
         out = []

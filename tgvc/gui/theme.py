@@ -94,6 +94,9 @@ QToolTip {{ background: {CARD}; color: {TEXT}; border: 1px solid {BORDER_STRONG}
 #proBadge {{ color: #ffffff; background: {ACCENT}; font-size: 8pt; font-weight: 600; border-radius: 4px; padding: 1px 6px; }}
 #settingsCard {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: 10px; }}
 #settingsCard QLabel {{ background: transparent; }}
+QToolButton#themeToggle {{ background: transparent; border: 1px solid {BORDER}; border-radius: 15px; padding: 0px; }}
+QToolButton#themeToggle:hover {{ background: {HOVER}; border-color: {BORDER_HOVER}; }}
+QToolButton#themeToggle:pressed {{ background: {pressed}; }}
 #iconTile {{ background: {HOVER}; border: 1px solid {BORDER}; border-radius: 19px; }}
 #cardTitle {{ font-size: 11pt; font-weight: 600; }}
 #insetBox {{ background: {BG}; border: 1px solid {BORDER}; border-radius: 8px; }}
@@ -147,6 +150,19 @@ QToolButton::menu-indicator {{ image: none; width: 0px; }}
 QToolButton#navArrow {{ background: transparent; border: none; border-radius: 15px; padding: 5px; }}
 QToolButton#navArrow:hover {{ background: {HOVER}; }}
 QToolButton#navArrow:pressed {{ background: {pressed}; padding: 6px 5px 4px 5px; }}
+QToolButton#viewChip {{ background: transparent; border: 1px solid transparent; border-radius: 7px; padding: 4px 8px; color: {MUTED}; }}
+QToolButton#viewChip:hover {{ background: {HOVER}; color: {TEXT}; }}
+QToolButton#viewChip:pressed, QToolButton#viewChip:open {{ background: {pressed}; }}
+QToolButton#viewChip[active="true"] {{ background: {SELECTED}; border-color: {ACCENT}; color: {STRONG}; }}
+QFrame#pathBar {{ background: {CARD}; border: 1px solid {BORDER}; border-radius: 8px; }}
+QFrame#pathBar:hover {{ border-color: {BORDER_STRONG}; }}
+QPushButton#pathSeg {{ background: transparent; border: none; border-radius: 5px; padding: 4px 7px; color: {MUTED}; }}
+QPushButton#pathSeg:hover {{ background: {HOVER}; color: {TEXT}; }}
+QPushButton#pathSeg:pressed {{ background: {pressed}; }}
+QPushButton#pathSegLast {{ background: transparent; border: none; border-radius: 5px; padding: 4px 7px; font-weight: 600; color: {TEXT}; }}
+QToolButton#pathChevron {{ background: transparent; border: none; border-radius: 5px; padding: 2px; }}
+QToolButton#pathChevron:hover {{ background: {HOVER}; }}
+QToolButton#pathChevron:pressed, QToolButton#pathChevron:open {{ background: {pressed}; }}
 
 QLineEdit, QPlainTextEdit, QTextEdit {{ background: {INPUT}; border: 1px solid {BORDER_STRONG}; border-radius: 6px;
                padding: 6px 10px; selection-background-color: {TEXT_SELECTION}; }}
@@ -173,6 +189,10 @@ QListWidget#panel, QTreeWidget#panel {{ background: {SIDEBAR}; border: 1px solid
 QTreeView::item, QListWidget::item, QTreeWidget::item {{ padding: 4px; border-radius: 4px; }}
 QTreeView::item:hover, QListWidget::item:hover, QTreeWidget::item:hover {{ background: {HOVER}; }}
 QTreeView::item:selected, QListWidget::item:selected, QTreeWidget::item:selected {{ background: {SELECTED}; color: {STRONG}; }}
+QTreeWidget#folderTree {{ background: transparent; border: none; show-decoration-selected: 0; }}
+QTreeWidget#folderTree::item {{ padding: 3px 2px; }}
+QTreeWidget#folderTree::item:hover, QTreeWidget#folderTree::item:selected {{ background: transparent; color: {STRONG}; }}
+QLabel#sectionTitle {{ color: {MUTED}; font-size: 8pt; font-weight: 600; letter-spacing: 0.5px; padding-left: 4px; }}
 QHeaderView {{ background: transparent; }}
 QHeaderView::section {{ background: transparent; color: {MUTED}; border: none; border-bottom: 1px solid {BORDER};
                         padding: 6px; }}

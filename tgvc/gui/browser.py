@@ -6,18 +6,19 @@ import subprocess
 from pathlib import Path
 
 from PySide6.QtCore import QFile, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtGui import QActionGroup, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel,
                                QMenu, QMessageBox, QPushButton, QScrollArea, QToolButton, QVBoxLayout,
                                QWidget)
 
-from .. import config, sync
+from .. import config, sync, telemetry
 from ..i18n import plural, tr, tr_msg
 from ..repo import Repo
 from . import dialogs, theme
 from .cards import CardView
 from .common import friendly_error, human_size
-from .painting import icon, paint_folder
+from .anim_widgets import FillButton
+from .painting import icon, kind_of, paint_folder
 from .versions import FileHistoryDialog, VersionsWindow, auto_push
 
 STATE_TEXT = {
@@ -74,6 +75,7 @@ def folders_word(n):
 
 class ProjectBrowser(QWidget):
     message = Signal(str)
+    location_changed = Signal()   # открыта другая папка или изменился список файлов
     remove_requested = Signal(str)
     project_changed = Signal()
 
@@ -81,6 +83,7 @@ class ProjectBrowser(QWidget):
         super().__init__(parent)
         self.worker = worker
         self.root: str | None = None
+        self.color: str | None = None
         self.snap: dict | None = None
         self.cwd = ""
         self.back_stack: list[str] = []
@@ -122,7 +125,12 @@ class ProjectBrowser(QWidget):
         self.btn_history = self._tool("history", "", lambda: self.open_versions(1))
         self.btn_history.setToolTip(tr("История версий проекта"))
         head.addWidget(self.btn_history)
-        self.btn_sync = self._tool("sync", tr("Синхронизировать"), lambda: self._remote_op("sync"))
+        # заливается слева направо, пока идёт проверка / обмен с Telegram
+        self.btn_sync = FillButton("sync")
+        self.btn_sync.setIconSize(QSize(18, 18))
+        self.btn_sync.setText(" " + tr("Синхронизировать"))
+        self.btn_sync.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.btn_sync.clicked.connect(lambda: self._remote_op("sync"))
         self.btn_sync.setToolTip(tr("Получить новые версии из Telegram и отправить свои"))
         head.addWidget(self.btn_sync)
 
@@ -191,22 +199,44 @@ class ProjectBrowser(QWidget):
         # ---- навигация ---------------------------------------------------------------
         nav = QHBoxLayout()
         nav.setSpacing(4)
-        # «Назад» / «Вперёд» по папкам проекта (как в проводнике); видны, когда есть куда вернуться
-        self.btn_back = self._tool("back", "", self.go_back)
-        self.btn_fwd = self._tool("forward", "", self.go_forward)
-        for b, tip in ((self.btn_back, tr("Назад к предыдущей папке (Alt+←)")),
-                       (self.btn_fwd, tr("Вперёд (Alt+→)"))):
-            b.setObjectName("navArrow")
-            b.setToolTip(tip)
-        QShortcut(QKeySequence("Alt+Left"), self, self.go_back)
+        # путь как в Проводнике: «вверх» + строка пути, у каждой папки › со списком подпапок
+        self.btn_up = self._tool("up", "", self.go_up)
+        self.btn_up.setObjectName("navArrow")
+        QShortcut(QKeySequence("Alt+Up"), self, self.go_up)
+        QShortcut(QKeySequence("Backspace"), self, self.go_up).setContext(Qt.WidgetWithChildrenShortcut)
+        QShortcut(QKeySequence("Alt+Left"), self, self.go_back)   # история переходов — без кнопок
         QShortcut(QKeySequence("Alt+Right"), self, self.go_forward)
-        nav.addWidget(self.btn_back)
-        nav.addWidget(self.btn_fwd)
-        nav.addSpacing(8)
+        nav.addWidget(self.btn_up)
+        nav.addSpacing(4)
+        self.path_bar = QFrame()
+        self.path_bar.setObjectName("pathBar")
+        pb = QHBoxLayout(self.path_bar)
+        pb.setContentsMargins(8, 2, 6, 2)
+        pb.setSpacing(0)
+        self.path_icon = QLabel()
+        pb.addWidget(self.path_icon)
+        pb.addSpacing(2)
         self.crumbs = QHBoxLayout()
-        self.crumbs.setSpacing(2)
-        nav.addLayout(self.crumbs)
+        self.crumbs.setSpacing(0)
+        pb.addLayout(self.crumbs)
+        nav.addWidget(self.path_bar)
         nav.addStretch(1)
+        # фильтр по типу файлов и сортировка внутри папки
+        cfg = config.load_config()
+        self.sort_key = cfg.get("folder_sort", "name")
+        self.sort_desc = bool(cfg.get("folder_sort_desc", False))
+        self.kind_filter = "all"
+        self.btn_filter = self._tool("filter", "", None)
+        self.btn_filter.setObjectName("viewChip")
+        self.btn_filter.setPopupMode(QToolButton.InstantPopup)
+        self.btn_filter.setToolTip(tr("Показывать только файлы выбранного типа"))
+        self.btn_sort = self._tool("sort", "", None)
+        self.btn_sort.setObjectName("viewChip")
+        self.btn_sort.setPopupMode(QToolButton.InstantPopup)
+        self.btn_sort.setToolTip(tr("Порядок файлов в папке"))
+        self._build_view_menus()
+        nav.addWidget(self.btn_filter)
+        nav.addWidget(self.btn_sort)
         lay.addLayout(nav)
 
         # ---- содержимое ---------------------------------------------------------------
@@ -266,11 +296,15 @@ class ProjectBrowser(QWidget):
 
     def load(self, root: str, color: str):
         self.root = root
+        self.color = color
         self.snap = None
         self.cwd = ""
         self.back_stack.clear()
         self.fwd_stack.clear()
         self._render_key = None
+        if self.kind_filter != "all":  # фильтр — для одной папки/проекта, не переносится в другой
+            self.kind_filter = "all"
+            self._build_view_menus()
         self.folder_icon.setPixmap(folder_pixmap(color))
         self.title.setText(Path(root).name)
         self.subtitle.setText(tr("загрузка…"))
@@ -422,7 +456,7 @@ class ProjectBrowser(QWidget):
     def _render(self):
         if not self.snap:
             return
-        key = (self.snap["sig"], self.cwd, self.filter)
+        key = (self.snap["sig"], self.cwd, self.filter, self.sort_key, self.sort_desc, self.kind_filter)
         if key == self._render_key:
             return
         self._render_key = key
@@ -444,7 +478,7 @@ class ProjectBrowser(QWidget):
             label = name if show_ext or "." not in name.strip(".") else name.rsplit(".", 1)[0]
             return {"kind": "file", "title": name, "label": label, "rel": rel, "subtitle": sub,
                     "status": st, "abs_path": abs_path, "thumb_key": f"{abs_path}|{mtime}",
-                    "tooltip": rel}
+                    "tooltip": rel, "size": size, "mtime": mtime}
 
         if self.filter:
             for rel, (size, mtime) in sorted(files.items()):
@@ -460,7 +494,11 @@ class ProjectBrowser(QWidget):
                     folder_counts[d] = folder_counts.get(d, 0) + 1
                 else:
                     file_items.append(file_item(rel, size, mtime))
-            file_items.sort(key=lambda x: x["title"].lower())
+        total = len(file_items)
+        file_items = self._sort_files([it for it in file_items if self._kind_ok(it)])
+        shown = len(file_items)
+        self._update_view_buttons(shown, total)
+        if not self.filter and self.kind_filter == "all":
             file_items.append({"kind": "add", "title": ""})
 
         folder_items = [{"kind": "folder", "title": d, "rel": prefix + d, "subtitle": files_word(c),
@@ -471,14 +509,20 @@ class ProjectBrowser(QWidget):
         if self.filter and not file_items:
             self.empty.setText(tr("Ничего не найдено по запросу «{query}»", query=self.filter))
             self.empty.show()
+        elif self.kind_filter != "all" and not file_items:
+            self.empty.setText(tr("В этой папке нет таких файлов ({kind}).",
+                                  kind=tr(dict(self.FILTERS)[self.kind_filter]).lower()))
+            self.empty.show()
         else:
             self.empty.hide()
         self._update_crumbs()
+        self.location_changed.emit()
 
     def _update_crumbs(self):
         while self.crumbs.count():
             w = self.crumbs.takeAt(0).widget()
             if w:
+                w.hide()
                 w.deleteLater()
         parts = [("", self.snap["name"] if self.snap else "")]
         if self.filter:
@@ -488,23 +532,155 @@ class ProjectBrowser(QWidget):
             for part in self.cwd.split("/") if self.cwd else []:
                 acc.append(part)
                 parts.append(("/".join(acc), part))
+        self.path_icon.setPixmap(icon("folder", self.color or theme.TEXT, 16).pixmap(16, 16))
         for i, (rel, name) in enumerate(parts):
-            if i:
-                sep = QLabel("›")
-                sep.setObjectName("muted")
-                self.crumbs.addWidget(sep)
-            b = QPushButton(name)
-            b.setObjectName("flat")
             last = i == len(parts) - 1
-            b.setStyleSheet("font-weight: 600;" if last else f"color: {theme.MUTED};")
+            b = QPushButton(name)
+            b.setObjectName("pathSegLast" if last else "pathSeg")
+            b.setProperty("noRipple", last)
             if rel is not None and not last:
+                b.setCursor(Qt.PointingHandCursor)
+                b.setToolTip(tr("Перейти в «{name}»", name=name))
                 b.clicked.connect(lambda _=False, r=rel: self.navigate(r))
             self.crumbs.addWidget(b)
-        self.btn_back.setEnabled(bool(self.back_stack))
-        self.btn_fwd.setEnabled(bool(self.fwd_stack))
-        show = bool(self.back_stack or self.fwd_stack)  # в начале — без «пустых» стрелок
-        self.btn_back.setVisible(show)
-        self.btn_fwd.setVisible(show)
+            subs = self._subdirs(rel) if rel is not None else []
+            if subs and not (last and self.filter):
+                self.crumbs.addWidget(self._chevron(rel, subs, parts[i + 1][0] if not last else None))
+        can_up = bool(self.cwd) and not self.filter
+        self.btn_up.setEnabled(can_up)
+        self.btn_up.setToolTip(
+            tr("Вверх: в папку «{name}» (Alt+↑)", name=parts[-2][1]) if can_up else
+            tr("Результаты поиска") if self.filter else tr("Вы в корне проекта"))
+
+    FILTERS = (("all", "Все файлы"), ("image", "Изображения"), ("video", "Видео"), ("audio", "Аудио"),
+               ("doc", "Документы"), ("code", "Код"), ("archive", "Архивы"), ("changed", "Только изменённые"))
+    SORTS = (("name", "По имени"), ("modified", "По дате изменения"), ("size", "По размеру"), ("type", "По типу"))
+
+    def _build_view_menus(self):
+        m = QMenu(self.btn_filter)
+        g = QActionGroup(m)
+        for key, text in self.FILTERS:
+            if key == "changed":
+                m.addSeparator()
+            a = m.addAction(tr(text), lambda k=key: self._set_kind_filter(k))
+            a.setCheckable(True)
+            a.setChecked(key == self.kind_filter)
+            a.setData(key)
+            g.addAction(a)
+        self.btn_filter.setMenu(m)
+        m = QMenu(self.btn_sort)
+        g = QActionGroup(m)
+        for key, text in self.SORTS:
+            a = m.addAction(tr(text), lambda k=key: self._set_sort(k, None))
+            a.setCheckable(True)
+            a.setChecked(key == self.sort_key)
+            g.addAction(a)
+        m.addSeparator()
+        g2 = QActionGroup(m)
+        for desc, text in ((False, "По возрастанию"), (True, "По убыванию")):
+            a = m.addAction(tr(text), lambda d=desc: self._set_sort(None, d))
+            a.setCheckable(True)
+            a.setChecked(desc == self.sort_desc)
+            g2.addAction(a)
+        self.btn_sort.setMenu(m)
+        self._update_view_buttons()
+
+    def _update_view_buttons(self, shown: int | None = None, total: int | None = None):
+        name = dict(self.FILTERS)[self.kind_filter]
+        text = " " + tr(name)
+        if self.kind_filter != "all" and shown is not None:
+            text += f"  {shown}/{total}"
+        self.btn_filter.setText(text)
+        self.btn_filter.setProperty("active", self.kind_filter != "all")
+        self.btn_filter.style().unpolish(self.btn_filter)
+        self.btn_filter.style().polish(self.btn_filter)
+        self.btn_sort.setText(" " + tr(dict(self.SORTS)[self.sort_key]) + (" ↓" if self.sort_desc else " ↑"))
+        for b in (self.btn_filter, self.btn_sort):
+            b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+
+    def _set_kind_filter(self, key: str):
+        self.kind_filter = key
+        telemetry.track("folder_filter", kind=key)
+        self._render_key = None
+        self._render()
+
+    def _set_sort(self, key: str | None, desc: bool | None):
+        if key is not None:
+            if key == self.sort_key and desc is None:
+                desc = not self.sort_desc  # повторный выбор — сменить направление
+            self.sort_key = key
+            if key in ("modified", "size") and desc is None and not self.sort_desc:
+                desc = True  # новые и крупные — сверху
+        if desc is not None:
+            self.sort_desc = desc
+        telemetry.track("folder_sort", key=self.sort_key, desc=self.sort_desc)
+        cfg = config.load_config()
+        cfg.update(folder_sort=self.sort_key, folder_sort_desc=self.sort_desc)
+        config.save_config(cfg)
+        self._build_view_menus()
+        self._render_key = None
+        self._render()
+
+    def _sort_files(self, items: list[dict]) -> list[dict]:
+        k = self.sort_key
+        if k == "modified":
+            key = lambda x: (x["mtime"], x["title"].lower())
+        elif k == "size":
+            key = lambda x: (x["size"], x["title"].lower())
+        elif k == "type":
+            key = lambda x: (kind_of(x["title"]), x["title"].rsplit(".", 1)[-1].lower() if "." in x["title"] else "",
+                             x["title"].lower())
+        else:
+            key = lambda x: x["title"].lower()
+        return sorted(items, key=key, reverse=self.sort_desc)
+
+    def _kind_ok(self, it: dict) -> bool:
+        f = self.kind_filter
+        if f == "all":
+            return True
+        if f == "changed":
+            return it.get("status") in ("A", "M")
+        return kind_of(it["title"]) == f
+
+    def _subdirs(self, rel: str) -> list[str]:
+        """Подпапки папки rel (по списку файлов проекта)."""
+        if not self.snap:
+            return []
+        prefix = rel + "/" if rel else ""
+        out = set()
+        for f in self.snap["files"]:
+            if f.startswith(prefix):
+                rest = f[len(prefix):]
+                if "/" in rest:
+                    out.add(rest.split("/", 1)[0])
+        return sorted(out, key=str.lower)
+
+    def _chevron(self, rel: str, subs: list[str], current: str | None) -> QToolButton:
+        """› после папки: меню её подпапок, чтобы перейти в соседнюю за один клик."""
+        b = QToolButton()
+        b.setObjectName("pathChevron")
+        b.setIcon(icon("chevron", theme.MUTED, 14))
+        b.setIconSize(QSize(14, 14))
+        b.setCursor(Qt.PointingHandCursor)
+        b.setToolTip(tr("Папки внутри"))
+        b.setPopupMode(QToolButton.InstantPopup)
+        m = QMenu(b)
+        prefix = rel + "/" if rel else ""
+        for name in subs:
+            a = m.addAction(icon("folder", self.color or theme.TEXT, 16), name,
+                            lambda r=prefix + name: self.navigate(r))
+            if prefix + name == current:
+                f = a.font()
+                f.setBold(True)
+                a.setFont(f)
+        b.setMenu(m)
+        return b
+
+    def go_up(self):
+        if self.filter:
+            return
+        if self.cwd:
+            self.navigate(self.cwd.rsplit("/", 1)[0] if "/" in self.cwd else "")
 
     def navigate(self, rel: str, record: bool = True):
         if record and rel != self.cwd:
@@ -667,8 +843,10 @@ class ProjectBrowser(QWidget):
 
     def _error(self, e):
         if isinstance(e, sync.PushCancelled):  # остановили сами — не ошибка
+            telemetry.track("upload_stopped")
             self._done(str(e))
             return
+        telemetry.error(e, "browser")
         dialogs.warning(self, tr("Ошибка"), friendly_error(e))
         self.refresh()
 
@@ -685,7 +863,7 @@ class ProjectBrowser(QWidget):
         self._done(msg)
 
     def _remote_op(self, op: str):
-        if not self.root:
+        if not self.root or self.btn_sync.busy():
             return
         root = self.root
 
@@ -708,7 +886,16 @@ class ProjectBrowser(QWidget):
 
         labels = {"push": tr("Отправка в Telegram…"), "pull": tr("Получение из Telegram…"),
                   "sync": tr("Синхронизация с Telegram…")}
-        self.worker.submit(fn, self._report_merge, self._error, labels[op])
+        self.btn_sync.start()
+
+        def ok(res):
+            self.btn_sync.finish()
+            self._report_merge(res)
+
+        def err(e):
+            self.btn_sync.finish()
+            self._error(e)
+        self.worker.submit(fn, ok, err, labels[op])
 
     def _checkout(self, target: str):
         force = False

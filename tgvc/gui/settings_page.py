@@ -182,6 +182,7 @@ class SettingsPage(QWidget):
     projects_changed = Signal()      # сортировка / папка по умолчанию
     view_changed = Signal()          # показ расширений файлов
     restart_requested = Signal()
+    theme_changed = Signal()         # тема выбрана — окно перекрашивается сразу
 
     def __init__(self, worker):
         super().__init__()
@@ -229,6 +230,7 @@ class SettingsPage(QWidget):
         left.addStretch(1)
         right.addWidget(self._pro_card())
         right.addWidget(self._about_card())
+        right.addWidget(self._privacy_card())
         right.addWidget(self._data_card())
         right.addStretch(1)
 
@@ -405,14 +407,15 @@ class SettingsPage(QWidget):
 
     def _theme_clicked(self, b):
         set_setting("theme", b.property("key"))
-        self._update_restart_row()
+        if theme.resolve() != theme.current:
+            self.theme_changed.emit()
 
     def _language_changed(self, _=None):
         set_setting("language", self.language.currentData())
         self._update_restart_row()
 
     def _update_restart_row(self):
-        self.restart_row.setVisible(theme.resolve() != theme.current or i18n.resolve() != i18n.current)
+        self.restart_row.setVisible(i18n.resolve() != i18n.current)  # тема меняется без перезапуска
 
     # ---- о программе ----------------------------------------------------------------------
 
@@ -507,6 +510,30 @@ class SettingsPage(QWidget):
             r.addWidget(ext)
             c.rows.addLayout(r)
         return c
+
+    # ---- анонимная статистика ----------------------------------------------------------------
+
+    def _privacy_card(self) -> Card:
+        from .. import telemetry
+        c = Card("chart", tr("Анонимная статистика"), tr("Помогает понять, что улучшать в T-Hub"))
+        self.telemetry_sw = Switch(telemetry.enabled())
+        self.telemetry_sw.toggled.connect(telemetry.set_enabled)
+        c.row(tr("Отправлять статистику использования"), self.telemetry_sw,
+              tr("Страна, версия, запуски и время в приложении, какие функции используются, округлённые "
+                 "объёмы и типы ошибок. Никогда — имена файлов и проектов, содержимое, номер телефона "
+                 "или аккаунт Telegram."), sep=False)
+        self.admin_status = _label("", "muted")
+        self.admin_status.setStyleSheet("font-size: 9pt;")
+        c.add(self.admin_status)
+        self.update_admin()
+        return c
+
+    def update_admin(self):
+        """Строка о доступе к статистике — только для аккаунта администратора."""
+        from .. import admin
+        on = admin.is_admin()
+        self.admin_status.setText(tr("Вы вошли аккаунтом администратора — открыт раздел «Статистика».") if on else "")
+        self.admin_status.setVisible(on)
 
     # ---- данные -------------------------------------------------------------------------------
 

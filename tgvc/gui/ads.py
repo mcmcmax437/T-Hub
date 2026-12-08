@@ -210,6 +210,8 @@ class ProDialog(dialogs.StyledDialog):
                 return
             self.status.setStyleSheet(f"color: {theme.GREEN};")
             self.status.setText(self._status_text(lic))
+            from .. import telemetry
+            telemetry.track("pro_activated")
             self.activated.emit()
 
         run_bg(lambda: mz.activate(key), done)

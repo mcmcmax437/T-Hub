@@ -52,6 +52,14 @@ class Remote:
     def send_text(self, text: str) -> int:
         raise NotImplementedError
 
+    def bot_messages(self, username: str, limit: int = 5) -> list[dict]:
+        """Последние входящие сообщения из чата с ботом: [{"id", "text", "ts"}], новые первыми
+        (код входа администратора в статистику)."""
+        raise NotImplementedError
+
+    def delete_chat_messages(self, username: str, ids: list[int]) -> None:
+        raise NotImplementedError
+
     def send_file(self, path: str, filename: str, caption: str, progress: Progress = None) -> int:
         raise NotImplementedError
 

@@ -82,7 +82,7 @@ class PressEffects(QObject):
                 and not isinstance(obj, (QCheckBox, QRadioButton)) and ev.button() == Qt.LeftButton
                 and obj.isEnabled() and not obj.property("noRipple")):
             h = obj.height()
-            radius = h / 2 if obj.objectName() == "iconTile" else min(8.0, h / 2)
+            radius = h / 2 if obj.objectName() in ("iconTile", "themeToggle") else min(8.0, h / 2)
             ripple_on(obj, ev.position(), radius=radius)
         return False
 

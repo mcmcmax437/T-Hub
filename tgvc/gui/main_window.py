@@ -7,13 +7,15 @@ import shutil
 import zlib
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QSettings, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QPixmap, QShortcut
+from PySide6.QtCore import QEvent, QObject, QRectF, QSettings, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QKeySequence, QPalette, QPixmap, QShortcut
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFileDialog, QFrame, QHBoxLayout,
                                QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressBar,
-                               QPushButton, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
+                               QPushButton, QStackedWidget, QToolButton, QTreeWidget, QTreeWidgetItem,
+                               QVBoxLayout, QWidget)
 
-from .. import __version__, config, sync
+from .. import __version__, config, sync, telemetry
+from .. import admin as admin_access
 from ..i18n import tr, tr_msg
 from ..repo import DIRNAME, Repo
 from . import dialogs, theme
@@ -27,6 +29,8 @@ from .ads import AdBanner, ProDialog, run_bg
 from .. import monetization
 from .painting import icon
 from .versions import auto_push
+from .anim_widgets import ThemeSwitch
+from .stats_page import StatsPage
 from . import autosync
 
 ICON_PATH = os.path.join(os.path.dirname(__file__), "icon.png")
@@ -125,6 +129,27 @@ class _ClickFrame(QFrame):
         super().mouseReleaseEvent(e)
 
 
+class FolderTree(QTreeWidget):
+    """Дерево папок: выделение и наведение — одна скруглённая полоса на всю строку."""
+
+    def drawRow(self, painter, option, index):
+        from PySide6.QtGui import QPainter, QPainterPath
+        from PySide6.QtWidgets import QStyle, QStyleOptionViewItem
+        opt = QStyleOptionViewItem(option)
+        sel = self.selectionModel().isSelected(index)
+        hov = bool(option.state & QStyle.State_MouseOver)
+        if sel or hov:
+            r = opt.rect
+            path = QPainterPath()
+            path.addRoundedRect(QRectF(2, r.y() + 1, self.viewport().width() - 4, r.height() - 2), 6, 6)
+            painter.save()
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.fillPath(path, QColor(theme.SELECTED if sel else theme.HOVER))
+            painter.restore()
+        opt.state &= ~(QStyle.State_Selected | QStyle.State_MouseOver)
+        super().drawRow(painter, opt, index)
+
+
 class DropFilter(QObject):
     """Ловит перетаскивание файлов над любым местом главного окна (включая поля ввода и списки)."""
 
@@ -134,7 +159,7 @@ class DropFilter(QObject):
         self._hide = QTimer(self)
         self._hide.setSingleShot(True)
         self._hide.setInterval(80)  # переход курсора между виджетами не должен мигать подложкой
-        self._hide.timeout.connect(win.drop_overlay.hide)
+        self._hide.timeout.connect(lambda: self.win.drop_overlay.hide())
 
     def eventFilter(self, obj, ev):
         t = ev.type()
@@ -164,6 +189,7 @@ class MainWindow(QMainWindow):
     logout_requested = Signal()
     reset_requested = Signal()
     restart_requested = Signal()
+    theme_changed = Signal()   # тему сменили — app.py пересобирает окно в новых цветах
 
     def __init__(self, worker):
         super().__init__()
@@ -174,36 +200,22 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(APP_NAME)
         self.resize(1320, 840)
         self.setMinimumSize(980, 620)
-
-        central = QWidget()
-        central.setObjectName("page")
-        self.setCentralWidget(central)
-        root = QHBoxLayout(central)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
-        root.addWidget(self._build_sidebar())
-
-        self.pages = QStackedWidget()
-        self.pages.addWidget(self._build_projects_page())
-        self.settings = SettingsPage(worker)
-        self.settings.logout.connect(self._logout)
-        self.settings.reconnect.connect(self.reconnect)
-        self.settings.reset_requested.connect(self.reset_requested.emit)
-        self.settings.restart_requested.connect(self.restart_requested.emit)
-        self.settings.projects_changed.connect(self.reload_projects)
-        self.settings.view_changed.connect(lambda: self.browser.refresh_view())
         self._startup_synced = False
+        self._autosync_errors: dict[str, str] = {}
+        self._queue: dict | None = None
+        self._queue_popup = None
+        self._restoring = False
+        self._theme_pending = False
+
+        self._build_ui()
+
         # автосинхронизация папок, отмеченных значком на карточке
         self.autosync = autosync.AutoSync(worker, self)
         self.autosync.synced.connect(self._on_autosynced)
         self.autosync.failed.connect(self._on_autosync_failed)
-        self._autosync_errors: dict[str, str] = {}
-        self.pages.addWidget(self.settings)
-        root.addWidget(self.pages, 1)
 
         # перетаскивание файлов в любое место окна
         self.setAcceptDrops(True)
-        self.drop_overlay = DropOverlay(central)
         self._drop_filter = DropFilter(self)
         from PySide6.QtWidgets import QApplication
         QApplication.instance().installEventFilter(self._drop_filter)
@@ -211,8 +223,6 @@ class MainWindow(QMainWindow):
         worker.bridge.busy.connect(self._on_busy)
         worker.bridge.progress.connect(self._on_progress)
         worker.bridge.queue.connect(self._on_queue)
-        self._queue: dict | None = None
-        self._queue_popup = None
         self._msg_timer = QTimer(self)
         self._msg_timer.setSingleShot(True)
         self._msg_timer.timeout.connect(lambda: self.msg_label.setText(""))
@@ -224,6 +234,34 @@ class MainWindow(QMainWindow):
         last = s.value("last_project")
         if last and last in config.known_projects():
             self.open_project(last)
+
+    def _build_ui(self):
+        """Всё содержимое окна. При смене темы собирается заново — в том же окне, без перезапуска."""
+        central = QWidget()
+        central.setObjectName("page")
+        self.setCentralWidget(central)  # прежнее содержимое (если было) удаляется
+        root = QHBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(self._build_sidebar())
+
+        self.pages = QStackedWidget()
+        self.pages.addWidget(self._build_projects_page())
+        self.settings = SettingsPage(self.worker)
+        self.settings.logout.connect(self._logout)
+        self.settings.reconnect.connect(self.reconnect)
+        self.settings.reset_requested.connect(self.reset_requested.emit)
+        self.settings.restart_requested.connect(self.restart_requested.emit)
+        self.settings.theme_changed.connect(self.theme_changed.emit)
+        self.settings.projects_changed.connect(self.reload_projects)
+        self.settings.view_changed.connect(lambda: self.browser.refresh_view())
+        self.pages.addWidget(self.settings)
+        self.stats = StatsPage()  # только для аккаунта администратора
+        self.stats.access_lost.connect(self._admin_changed)
+        self.pages.addWidget(self.stats)
+        root.addWidget(self.pages, 1)
+        self.drop_overlay = DropOverlay(central)
+        self._sync_folder_tree()
 
     # ---- боковая панель ------------------------------------------------------------------
 
@@ -254,8 +292,9 @@ class MainWindow(QMainWindow):
         sl.addWidget(_sep())
         sl.addSpacing(10)
 
-        self.nav = QButtonGroup(self)
-        for i, (ic, text) in enumerate((("folder", tr("Проекты")), ("star", tr("Избранное")), ("gear", tr("Настройки")))):
+        self.nav = QButtonGroup(side)
+        for i, (ic, text) in enumerate((("folder", tr("Проекты")), ("star", tr("Избранное")), ("gear", tr("Настройки")),
+                                        ("chart", tr("Статистика")))):
             b = QPushButton("  " + text)
             b.setObjectName("navButton")
             b.setIcon(icon(ic, theme.TEXT, 18))
@@ -265,6 +304,7 @@ class MainWindow(QMainWindow):
             self.nav.addButton(b, i)
             sl.addWidget(b)
         self.nav.button(0).setChecked(True)
+        self.nav.button(3).setVisible(admin_access.is_admin())
         self.nav.idClicked.connect(self._nav)
 
         sl.addSpacing(10)
@@ -286,7 +326,30 @@ class MainWindow(QMainWindow):
         acc.addLayout(al)
         acc.addStretch(1)
         sl.addLayout(acc)
-        sl.addStretch(1)
+
+        # папки открытого проекта деревом — переход в любую папку одним кликом
+        sl.addSpacing(10)
+        sl.addWidget(_sep())
+        sl.addSpacing(8)
+        self.tree_title = _label(tr("Папки"), "sectionTitle")
+        sl.addWidget(self.tree_title)
+        self.folder_tree = FolderTree()
+        self.folder_tree.setObjectName("folderTree")
+        self.folder_tree.setHeaderHidden(True)
+        self.folder_tree.setIndentation(14)
+        self.folder_tree.setIconSize(QSize(16, 16))
+        self.folder_tree.setUniformRowHeights(True)
+        self.folder_tree.setAnimated(True)
+        self.folder_tree.setExpandsOnDoubleClick(False)
+        self.folder_tree.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.folder_tree.itemClicked.connect(self._tree_clicked)
+        sl.addWidget(self.folder_tree, 1)
+        self.tree_hint = _label(tr("Откройте проект — здесь появятся его папки."), "muted")
+        self.tree_hint.setStyleSheet("font-size: 8.5pt;")
+        sl.addWidget(self.tree_hint)
+        self.tree_spacer = QWidget()
+        sl.addWidget(self.tree_spacer, 1)
+        self._tree_key = None
 
         # лёгкий рекламный баннер (скрыт у пользователей T-Hub Pro)
         self.ad = AdBanner()
@@ -318,7 +381,130 @@ class MainWindow(QMainWindow):
         sl.addWidget(self.upload_box)
         return side
 
+    def toggle_theme(self):
+        cfg = config.load_config()
+        cfg["theme"] = "dark" if self.theme_switch.is_dark() else "light"
+        config.save_config(cfg)
+        telemetry.track("theme_switch", to=cfg["theme"])
+        self.theme_changed.emit()
+
+    def apply_theme(self):
+        """Новая тема в том же окне: снимок старого вида плавно растворяется над новым."""
+        if not self.worker.idle:  # во время операции окно не пересобираем — сменим сразу после
+            if not self._theme_pending:
+                self._theme_pending = True
+                self.show_message(tr("Тема сменится, как только закончится текущая операция."))
+            QTimer.singleShot(300, self.apply_theme)
+            return
+        self._theme_pending = False
+        # не из обработчика нажатия: старое содержимое (с нажатой кнопкой) сейчас будет удалено
+        QTimer.singleShot(0, self._apply_theme_now)
+
+    def _apply_theme_now(self):
+        import shiboken6
+        from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect
+        from PySide6.QtCore import QEasingCurve, QPropertyAnimation
+        old_dark = theme.current == "dark"
+        state = self.ui_state()
+        shot = QLabel(self)
+        shot.setPixmap(self.grab())
+        shot.setGeometry(self.rect())
+        shot.setAttribute(Qt.WA_TransparentForMouseEvents)
+        shot.show()
+        shot.raise_()
+        if self._queue_popup is not None:
+            self._queue_popup.close()
+            self._queue_popup = None
+        app = QApplication.instance()
+        # глобальные фильтры событий (на Python) видят каждое из ~10 тыс. событий сборки окна —
+        # на время пересборки снимаем их, это почти треть задержки
+        filters = [f for f in (self._drop_filter, getattr(app, "_tgvc_window_filter", None),
+                               getattr(app, "_tgvc_press", None)) if f is not None]
+        for f in filters:
+            app.removeEventFilter(f)
+        self.setUpdatesEnabled(False)
+        try:
+            # сначала убрать старое содержимое: иначе новая таблица стилей перекрашивает тысячи
+            # старых виджетов, которые тут же выбрасываются (это и была секундная задержка)
+            old = self.takeCentralWidget()
+            if old is not None:
+                old.hide()
+                shiboken6.delete(old)
+            theme.apply(app)
+            self._build_ui()
+            self.restore_ui_state(state)
+            theme.dark_titlebar(self)
+        finally:
+            for f in filters:
+                app.installEventFilter(f)
+            self.setUpdatesEnabled(True)
+        if old_dark != (theme.current == "dark"):
+            self.theme_switch.animate_from(old_dark)  # ручка доезжает уже в новом оформлении
+        shot.raise_()
+        eff = QGraphicsOpacityEffect(shot)
+        shot.setGraphicsEffect(eff)
+        anim = QPropertyAnimation(eff, b"opacity", shot)
+        anim.setDuration(200)
+        anim.setStartValue(1.0)
+        anim.setEndValue(0.0)
+        anim.setEasingCurve(QEasingCurve.InOutQuad)
+        anim.finished.connect(shot.deleteLater)
+        anim.start()
+
+    def ui_state(self) -> dict:
+        """Что сохранить при пересборке окна (смена темы)."""
+        QSettings("TGVC", "TGVC").setValue("geometry", self.saveGeometry())
+        b = self.browser
+        return {"account": getattr(self, "_account", None), "page": self.pages.currentIndex(),
+                "nav": self.nav.checkedId(), "favorites": self.favorites_mode, "cloud": self.cloud_projects,
+                "current": self.current, "cwd": b.cwd if self.current else None,
+                "snap": b.snap if self.current and b.root == self.current else None,
+                "search": self.search.text(), "maximized": self.isMaximized(),
+                "ad_dismissed": self.ad.dismissed, "msg": self.msg_label.text(), "kind": b.kind_filter}
+
+    def restore_ui_state(self, st: dict):
+        self._restoring = True
+        try:
+            self._startup_synced = True  # всё, что делается при запуске, уже сделано
+            self.cloud_projects = st["cloud"]
+            self.favorites_mode = st["favorites"]
+            if st["search"]:
+                self.search.blockSignals(True)
+                self.search.setText(st["search"])
+                self.search.blockSignals(False)
+            if st["account"]:
+                name, connected, username = st["account"]
+                self.set_account(name, connected, username)
+            if st["nav"] >= 0 and self.nav.button(st["nav"]):
+                self.nav.button(st["nav"]).setChecked(True)
+            self.pages.setCurrentIndex(st["page"])
+            if self.pages.currentWidget() is self.stats:
+                self.stats.load()
+            self.ad.dismissed = st.get("ad_dismissed", False)
+            self.ad.refresh_visibility()
+            self.msg_label.setText(st.get("msg", ""))
+            if st["current"] and Path(st["current"]).exists():
+                self.open_project(st["current"])
+                if st["snap"]:
+                    self.browser._apply(st["snap"])  # содержимое сразу, без ожидания проверки папки
+                if st["search"]:
+                    self.browser.set_filter(st["search"])
+                if st.get("kind", "all") != "all":
+                    self.browser.kind_filter = st["kind"]
+                    self.browser._build_view_menus()
+                if st["cwd"]:
+                    self.browser.navigate(st["cwd"], record=False)
+            else:
+                self.current = None
+                self.content.setCurrentIndex(0)
+                self.setWindowTitle(APP_NAME)
+                self._sync_folder_tree()
+                self.reload_projects()
+        finally:
+            self._restoring = False
+
     def set_account(self, name: str, connected: bool | None = True, username: str | None = None):
+        self._account = (name, connected, username)
         self.account_name.setText(name or "Telegram")
         if connected is None:
             self.account_state.setText("● " + tr("вход не выполнен"))
@@ -330,7 +516,11 @@ class MainWindow(QMainWindow):
             self.account_state.setText("● " + tr("нет связи"))
             self.account_state.setStyleSheet(f"color: {theme.RED};")
         self.settings.set_account(name, connected, username)
-        if connected:
+        if connected is None and admin_access.is_admin():  # вышли из аккаунта — доступ к статистике убрать
+            admin_access.clear()
+            self._admin_changed()
+        if connected and not self._restoring:
+            self._check_admin()
             self.refresh_cloud()
             if not self._startup_synced and config.load_config().get("sync_on_startup", True):
                 self._startup_synced = True
@@ -416,9 +606,136 @@ class MainWindow(QMainWindow):
         self._queue_popup.set_status(self._queue)
         self._queue_popup.show_above(self.upload_box)
 
+    def _sync_folder_tree(self):
+        """Дерево папок слева повторяет открытый проект и подсвечивает текущую папку."""
+        b = self.browser
+        snap = b.snap if self.current and b.root == self.current else None
+        has = snap is not None
+        self.folder_tree.setVisible(has)
+        self.tree_spacer.setVisible(not has)
+        self.tree_hint.setVisible(not has)
+        if not has:
+            self.folder_tree.clear()
+            self._tree_key = None
+            return
+        dirs: dict[str, int] = {}
+        for f in snap["files"]:
+            parts = f.split("/")[:-1]
+            for i in range(1, len(parts) + 1):
+                d = "/".join(parts[:i])
+                dirs[d] = dirs.get(d, 0) + 1
+        key = (b.root, b.color, snap["name"], tuple(sorted(dirs.items())))
+        if key != self._tree_key:
+            self._tree_key = key
+            expanded = {it.data(0, Qt.UserRole) for it in self._tree_items() if it.isExpanded()}
+            self.folder_tree.clear()
+            ic = icon("folder", b.color or theme.TEXT, 16)
+            ic.addPixmap(ic.pixmap(16, 16), ic.Mode.Selected)  # выделенная папка не тускнеет
+            root = QTreeWidgetItem([snap["name"]])
+            root.setData(0, Qt.UserRole, "")
+            root.setIcon(0, ic)
+            root.setToolTip(0, files_word(len(snap["files"])))
+            self.folder_tree.addTopLevelItem(root)
+            items = {"": root}
+            for d in sorted(dirs, key=lambda x: [p.lower() for p in x.split("/")]):
+                parent = items[d.rsplit("/", 1)[0] if "/" in d else ""]
+                it = QTreeWidgetItem([d.rsplit("/", 1)[-1]])
+                it.setData(0, Qt.UserRole, d)
+                it.setIcon(0, ic)
+                it.setToolTip(0, f"{d}  ·  {files_word(dirs[d])}")
+                parent.addChild(it)
+                items[d] = it
+            root.setExpanded(True)
+            for d in expanded:
+                if d in items:
+                    items[d].setExpanded(True)
+        cur = next((it for it in self._tree_items() if it.data(0, Qt.UserRole) == b.cwd), None)
+        if cur is not None and not b.filter:
+            p = cur.parent()
+            while p is not None:  # раскрыть путь до текущей папки
+                p.setExpanded(True)
+                p = p.parent()
+            for it in self._tree_items():  # текущая папка — жирным
+                f = it.font(0)
+                if f.bold() != (it is cur):
+                    f.setBold(it is cur)
+                    it.setFont(0, f)
+            self.folder_tree.blockSignals(True)
+            self.folder_tree.setCurrentItem(cur)
+            self.folder_tree.blockSignals(False)
+            self.folder_tree.scrollToItem(cur)
+        else:
+            self.folder_tree.clearSelection()
+
+    def _tree_items(self):
+        out, stack = [], [self.folder_tree.topLevelItem(i) for i in range(self.folder_tree.topLevelItemCount())]
+        while stack:
+            it = stack.pop()
+            out.append(it)
+            stack.extend(it.child(i) for i in range(it.childCount()))
+        return out
+
+    def _tree_clicked(self, item, _col=0):
+        rel = item.data(0, Qt.UserRole)
+        if self.pages.currentIndex() != 0:  # со страницы настроек — назад к проекту
+            self.nav.button(0).setChecked(True)
+            self._nav(0)
+        if self.browser.filter:
+            self.search.clear()
+        if rel != self.browser.cwd:
+            self.browser.navigate(rel)
+        if item.childCount() and rel:
+            item.setExpanded(True)
+
+    def _admin_changed(self):
+        on = admin_access.is_admin()
+        self.nav.button(3).setVisible(on)
+        self.settings.update_admin()
+        if not on and self.pages.currentWidget() is self.stats:
+            self.nav.button(0).setChecked(True)
+            self._nav(0)
+
+    def _check_admin(self):
+        """Вошли аккаунтом администратора? Тогда тихо подтвердить это через бота сервера и открыть
+        «Статистику». Для остальных — одна проверка подсказки у себя, ID никуда не отправляется."""
+        def got_me(me):
+            tg_id, user = me.get("id"), me.get("username")
+            if admin_access.token_for(tg_id, user):
+                self._admin_changed()
+                return
+            if admin_access.is_admin():  # токен другого аккаунта (или сменился тег)
+                admin_access.clear()
+                self._admin_changed()
+            run_bg(lambda: admin_access.matches(tg_id, user),
+                   lambda ok, err: self._admin_login(tg_id, user) if ok and not err else None)
+
+        self.worker.submit(lambda: self.worker.remote().me(), got_me, lambda e: None)
+
+    def _admin_login(self, tg_id, user):
+        """Сервер присылает код в чат с ботом → читаем его из Telegram, удаляем → получаем доступ."""
+        import time as _time
+        since = _time.time()
+
+        def got_code(ch, code):
+            if code:
+                run_bg(lambda: admin_access.finish_login(ch["id"], code, tg_id, user),
+                       lambda ok, e: self._admin_changed())
+
+        def challenged(ch, err):
+            if err or not ch:
+                return
+            self.worker.submit(lambda: admin_access.read_code(self.worker.remote(), ch["bot"], since),
+                               lambda code: got_code(ch, code), lambda e: None)
+
+        run_bg(admin_access.start_login, challenged)
+
     def _nav(self, i: int):
         if i == 2:
             self.pages.setCurrentIndex(1)
+            return
+        if i == 3:
+            self.pages.setCurrentWidget(self.stats)
+            self.stats.load()
             return
         self.pages.setCurrentIndex(0)
         self.favorites_mode = i == 1
@@ -450,9 +767,14 @@ class MainWindow(QMainWindow):
         self.search.setClearButtonEnabled(True)
         self.search.setFixedWidth(440)
         self.search.textChanged.connect(self._search)
-        QShortcut(QKeySequence("Ctrl+K"), self, activated=lambda: (self.search.setFocus(), self.search.selectAll()))
+        QShortcut(QKeySequence("Ctrl+K"), page, activated=lambda: (self.search.setFocus(), self.search.selectAll()))
         head.addWidget(self.search)
         head.addStretch(1)
+        self.theme_switch = ThemeSwitch(theme.current == "dark")
+        self.theme_switch.setToolTip(tr("Светлая / тёмная тема"))
+        self.theme_switch.switched.connect(self.toggle_theme)
+        head.addWidget(self.theme_switch, 0, Qt.AlignVCenter)
+        head.addSpacing(4)
         b_new = QPushButton("  " + tr("Новый проект"))
         b_new.setObjectName("accent")
         b_new.setIcon(icon("plus", "#ffffff", 16))
@@ -462,7 +784,7 @@ class MainWindow(QMainWindow):
         more.setObjectName("flat")
         more.setIcon(icon("more", theme.TEXT, 18))
         more.setPopupMode(QToolButton.InstantPopup)
-        m = QMenu(self)
+        m = QMenu(more)
         m.addAction(tr("Открыть существующий проект…"), self.open_existing)
         m.addAction(tr("Обновить список из Telegram"), self.refresh_cloud)
         more.setMenu(m)
@@ -500,6 +822,7 @@ class MainWindow(QMainWindow):
         self.content.addWidget(empty)
         self.browser = ProjectBrowser(self.worker)
         self.browser.message.connect(self.show_message)
+        self.browser.location_changed.connect(self._sync_folder_tree)
         self.browser.remove_requested.connect(self._forget)
         self.content.addWidget(self.browser)
         lay.addWidget(self.content, 1)
@@ -610,6 +933,7 @@ class MainWindow(QMainWindow):
     def _toggle_autosync(self, path):
         on = not autosync.is_enabled(path)
         autosync.set_enabled(path, on)
+        telemetry.track("autosync_toggle", on=on)
         self._autosync_errors.pop(path, None)
         self.reload_projects()
         name = project_info(path)["name"]
@@ -621,6 +945,7 @@ class MainWindow(QMainWindow):
 
     def _on_autosynced(self, path, text):
         self._autosync_errors.pop(path, None)
+        telemetry.track("autosync_run")
         self.show_message(text)
         if path == self.current:
             self.browser.refresh()
@@ -630,6 +955,7 @@ class MainWindow(QMainWindow):
         if self._autosync_errors.get(path) == text:
             return  # одна и та же ошибка — не повторяем каждую минуту
         self._autosync_errors[path] = text
+        telemetry.track("error", type="AutoSync", where="autosync")
         self.show_message(tr("Автосинхронизация «{name}»: {error}", name=project_info(path)["name"], error=text), 15000)
 
     def _set_color(self, path, color):
@@ -638,6 +964,7 @@ class MainWindow(QMainWindow):
         config.save_config(cfg)
         self.reload_projects()
         if path == self.current:
+            self.browser.color = color
             self.browser.folder_icon.setPixmap(__import__("tgvc.gui.browser", fromlist=["x"]).folder_pixmap(color))
 
     def _forget(self, path):
@@ -651,6 +978,7 @@ class MainWindow(QMainWindow):
             self.current = None
             self.content.setCurrentIndex(0)
             self.setWindowTitle(APP_NAME)
+            self._sync_folder_tree()
         self.reload_projects()
 
     # ---- создание / открытие / скачивание -------------------------------------------------------
@@ -673,6 +1001,7 @@ class MainWindow(QMainWindow):
             dialogs.warning(self, tr("Ошибка"), friendly_error(e))
             return
         config.remember_project(folder)
+        telemetry.track("project_create")
         self.open_project(folder)
         self.show_message(tr("Проект создан. Загрузите файлы или сохраните первую версию."))
 

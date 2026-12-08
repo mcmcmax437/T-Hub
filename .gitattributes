@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+server/**/*.sh text eol=lf
+server/**/*.service text eol=lf
+server/**/*.conf text eol=lf

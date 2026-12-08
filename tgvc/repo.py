@@ -235,6 +235,8 @@ class Repo:
         }))
         self.cfg["merge_head"] = None
         self.set_head(cid)
+        from . import telemetry
+        telemetry.track("commit", files=telemetry.bucket_count(len(flat)), merge=bool(merge_head))
         return cid
 
     def read_commit(self, cid: str) -> dict:

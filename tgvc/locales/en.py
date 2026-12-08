@@ -591,10 +591,6 @@ T = {
         'Auto-save: {files}',
     '«{name}»: отправка продолжена':
         '“{name}”: upload resumed',
-    'Назад к предыдущей папке (Alt+←)':
-        'Back to the previous folder (Alt+←)',
-    'Вперёд (Alt+→)':
-        'Forward (Alt+→)',
     'Действия':
         'Actions',
     'Автосинхронизация включена: изменения в папке сами сохраняются и отправляются в Telegram. Нажмите, чтобы выключить.':
@@ -645,4 +641,163 @@ T = {
     'тот же пароль ещё раз': 'the same password again',
     'Светлая тема': 'Light theme',
     'Тёмная тема': 'Dark theme',
+    # ---- строка пути ----
+    'Перейти в «{name}»':
+        'Go to “{name}”',
+    'Вверх: в папку «{name}» (Alt+↑)':
+        'Up to “{name}” (Alt+↑)',
+    'Вы в корне проекта':
+        'You are at the project root',
+    'Папки внутри':
+        'Folders inside',
+    # ---- слайдер темы ----
+    'Светлая / тёмная тема':
+        'Light / dark theme',
+    'Тема сменится, как только закончится текущая операция.':
+        'The theme will change as soon as the current operation finishes.',
+    # ---- дерево папок ----
+    'Папки':
+        'Folders',
+    'Откройте проект — здесь появятся его папки.':
+        'Open a project to see its folders here.',
+    # ---- фильтр и сортировка в папке ----
+    'Показывать только файлы выбранного типа':
+        'Show only files of the selected type',
+    'Порядок файлов в папке':
+        'Order of files in the folder',
+    'В этой папке нет таких файлов ({kind}).':
+        'No such files in this folder ({kind}).',
+    'Все файлы':
+        'All files',
+    'Изображения':
+        'Images',
+    'Видео':
+        'Video',
+    'Аудио':
+        'Audio',
+    'Документы':
+        'Documents',
+    'Код':
+        'Code',
+    'Архивы':
+        'Archives',
+    'Только изменённые':
+        'Changed only',
+    'По имени':
+        'Name',
+    'По дате изменения':
+        'Date modified',
+    'По размеру':
+        'Size',
+    'По типу':
+        'Type',
+    'По возрастанию':
+        'Ascending',
+    'По убыванию':
+        'Descending',
+    # ---- анонимная статистика и страница администратора ----
+    'Статистика':
+        'Statistics',
+    'Анонимная статистика':
+        'Anonymous statistics',
+    'Помогает понять, что улучшать в T-Hub':
+        'Helps us understand what to improve in T-Hub',
+    'Отправлять статистику использования':
+        'Send usage statistics',
+    'Страна, версия, запуски и время в приложении, какие функции используются, округлённые объёмы и типы ошибок. Никогда — имена файлов и проектов, содержимое, номер телефона или аккаунт Telegram.':
+        'Country, version, launches and time in the app, which features are used, rounded sizes and error types. Never file or project names, contents, phone number or Telegram account.',
+    'Нет связи с сервером статистики.':
+        "Can't reach the statistics server.",
+    'Сервер статистики ответил ошибкой {code}.':
+        'The statistics server returned error {code}.',
+    'Неизвестно':
+        'Unknown',
+    'Обновить':
+        'Refresh',
+    'Активность по дням':
+        'Daily activity',
+    'Загрузка…':
+        'Loading…',
+    'Обновлено в {time}':
+        'Updated at {time}',
+    'Пока нет данных за этот период.':
+        'No data for this period yet.',
+    'Нет данных':
+        'No data',
+    'Столбцы — активные установки, линия — запуски.':
+        'Bars — active installs, line — launches.',
+    'Сколько раз / сколько пользователей':
+        'Times used / users',
+    '7 дней':
+        '7 days',
+    '30 дней':
+        '30 days',
+    '90 дней':
+        '90 days',
+    'Год':
+        'Year',
+    'Установок всего':
+        'Total installs',
+    'Новых за период':
+        'New in period',
+    'Активны сегодня':
+        'Active today',
+    'Активны за 7 дней':
+        'Active in 7 days',
+    'Активны за 30 дней':
+        'Active in 30 days',
+    'Запусков за период':
+        'Launches in period',
+    'Запусков на человека в неделю':
+        'Launches per user per week',
+    'Среднее время в приложении, мин':
+        'Average time in app, min',
+    'Страны':
+        'Countries',
+    'Использование функций':
+        'Feature usage',
+    'Ошибки':
+        'Errors',
+    'Версии T-Hub':
+        'T-Hub versions',
+    'Системы':
+        'Operating systems',
+    'Языки интерфейса':
+        'Interface languages',
+    'Темы':
+        'Themes',
+    'Объёмы и режимы':
+        'Sizes and modes',
+    'Сохранение версии':
+        'Save version',
+    'Отправка в Telegram':
+        'Upload to Telegram',
+    'Получение из Telegram':
+        'Get from Telegram',
+    'Скачивание проекта':
+        'Project download',
+    'Удаление версии':
+        'Delete version',
+    'Восстановление версии':
+        'Restore version',
+    'Автосинхронизация вкл/выкл':
+        'Auto-sync on/off',
+    'Автосинхронизация сработала':
+        'Auto-sync ran',
+    'Смена темы':
+        'Theme change',
+    'Фильтр в папке':
+        'Folder filter',
+    'Сортировка в папке':
+        'Folder sort',
+    'Остановка загрузки':
+        'Upload stopped',
+    'Активация Pro':
+        'Pro activation',
+    'Вы вошли аккаунтом администратора — открыт раздел «Статистика».':
+        'You are signed in with the administrator account — the Statistics section is available.',
+    'Нет доступа к статистике.':
+        'No access to statistics.',
+    'Доступ к статистике истёк — он восстановится при следующем входе.':
+        'Access to statistics has expired — it will be restored next time you sign in.',
 }

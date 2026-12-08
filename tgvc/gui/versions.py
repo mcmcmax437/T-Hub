@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QHBoxLayout, QHe
                                QPushButton, QSplitter, QTabWidget, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
-from .. import config, sync
+from .. import config, sync, telemetry
 from ..i18n import tr, tr_msg
 from ..objects import LARGE
 from ..repo import Repo
@@ -311,6 +311,7 @@ class VersionsWindow(QDialog):
             self.worker.submit(fn, self.changed.emit, self._error, tr("Создание ветки…"))
 
     def _error(self, e):
+        telemetry.error(e, "versions")
         dialogs.warning(self, tr("Ошибка"), friendly_error(e))
         self.changed.emit("")
 
@@ -402,6 +403,7 @@ class FileHistoryDialog(QDialog):
         def fn():
             repo = Repo(Path(root))
             n = repo.delete_file_version(rel, oid)
+            telemetry.track("delete_version")
             if not n:
                 return tr("Эта версия уже удалена.")
             text = tr("Версия удалена из истории.")
@@ -461,5 +463,6 @@ class FileHistoryDialog(QDialog):
                              + tr("Текущее содержимое останется в истории, если оно было сохранено."))
         if r == QMessageBox.Yes:
             self.repo.store.write_file(d[1], Path(self.root) / self.rel)
+            telemetry.track("restore_version")
             self.restored.emit(tr("Восстановлена версия файла {name}", name=Path(self.rel).name))
             self.accept()

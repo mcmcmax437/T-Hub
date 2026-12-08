@@ -50,9 +50,16 @@ You decide how the data is stored:
 - **Fast core in Rust** — parallel hashing, chunking, compression and encryption on all CPU
   cores (see benchmarks below).
 - **Sign in with a QR code** or phone number, two-step verification supported.
-- **Dark / light theme**, four interface languages, button press animations, password
+- **Dark / light theme** with a slider in the header (smooth switch, no restart), four interface languages, button press animations, password
   fields with a show / hide toggle.
 - **Command line** — every operation is also available as `tgvc <command>`.
+- **Anonymous usage statistics** — country (derived from IP on the server; the IP itself is not
+  stored), app version, launches, time in the app, which features are used, rounded sizes and
+  error types. Never file or project names, contents, phone number or Telegram account. On by
+  default; turn it off in Settings → Anonymous statistics. Server code: `server/stats`.
+  The statistics dashboard opens only for the administrator's Telegram account: the app checks
+  a salted scrypt hash of the account ID and @username (both must match) locally; the server then sends a one-time
+  code to the administrator's chat through a bot, and the app reads it there and deletes it — no passwords, and regular users' IDs never leave the PC.
 
 ## Install (Windows)
 

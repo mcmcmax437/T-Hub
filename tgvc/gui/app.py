@@ -103,7 +103,15 @@ def main() -> int:
             win.logout_requested.connect(logout)
             win.reset_requested.connect(reset)
             win.restart_requested.connect(lambda: restart(app, win))
+            win.theme_changed.connect(change_theme)
         return win
+
+    def change_theme():
+        """Новая тема без перезапуска — окно перекрашивается на месте с плавным переходом."""
+        nonlocal started_with
+        if win is not None:
+            win.apply_theme()
+            started_with = (theme.current, i18n.current)
 
     def login() -> bool:
         dlg = LoginDialog(worker, win if win is not None and win.isVisible() else None)
@@ -177,7 +185,19 @@ def main() -> int:
         from .encryption import ask_once  # входили раньше, чем появился выбор, — спросить один раз
         win.check_license()
         QTimer.singleShot(400, lambda: ask_once(win, worker))
+    _start_telemetry(app)
     return app.exec()
+
+
+def _start_telemetry(app) -> None:
+    """Анонимная статистика: запуск/длительность сессии (выключается в Настройках)."""
+    from .. import monetization, telemetry
+    try:
+        telemetry.start_session(encrypted=encryption_on(), pro=monetization.is_pro(),
+                                projects=telemetry.bucket_count(len(config.known_projects())))
+    except Exception:  # noqa: BLE001 — статистика никогда не мешает работе
+        return
+    app.aboutToQuit.connect(telemetry.end_session)
 
 
 if __name__ == "__main__":

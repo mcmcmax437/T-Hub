@@ -26,7 +26,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Callable
 
-from . import FORMAT_VERSION, config
+from . import FORMAT_VERSION, config, telemetry
 from .crypto import PLAIN, Cipher
 from .errors import MissingObject, RemoteConflict, TGVCError
 from .objects import BLOB, COMMIT, LARGE, TREE, ObjectStore, compress, decompress, object_id
@@ -602,6 +602,9 @@ def push(repo: Repo, remote: Remote, cipher: Cipher, branches: list[str] | None 
     repo.cfg["head_msg"] = rp.head_msg
     repo.refs["remote"] = dict(head["refs"])
     repo.save()
+    telemetry.track("push", size=telemetry.bucket_bytes(sum(size_of.values())),
+                    files=telemetry.bucket_count(len(size_of)), mode="plain" if cipher.plain else "enc",
+                    rewrite=bool(force))
     return "Отправлено: " + ", ".join(f"{b} → {c[:10]}" for b, c in updates.items())
 
 
@@ -639,7 +642,9 @@ def pull(repo: Repo, remote: Remote, cipher: Cipher, log: Log = print) -> tuple[
         repo.set_head(tip)
         repo._apply(old, repo.head_flat())
         return "История проекта обновлена: на другом компьютере удалены версии файлов.", []
-    return repo.merge(tip, f"telegram/{repo.branch}")
+    res = repo.merge(tip, f"telegram/{repo.branch}")
+    telemetry.track("pull", conflicts=bool(res[1]))
+    return res
 
 
 def clone(remote: Remote, cipher: Cipher, query: str, dest: Path | None,
@@ -660,6 +665,7 @@ def clone(remote: Remote, cipher: Cipher, query: str, dest: Path | None,
     repo.refs["heads"][branch] = head["refs"][branch]
     repo.save()
     repo._apply({}, repo.head_flat())
+    telemetry.track("clone")
     return repo
 
 
