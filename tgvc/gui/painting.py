@@ -416,5 +416,17 @@ def icon(name: str, color: str | None = None, size: int = 18) -> QIcon:
         p.setBrush(QColor(color))
         for qx, qy in ((0.6, 0.6), (0.74, 0.74), (0.6, 0.78), (0.78, 0.6)):
             p.drawRect(QRectF(qx * s, qy * s, s * 0.06, s * 0.06))
+    elif name == "sun":
+        p.drawEllipse(QPointF(s / 2, s / 2), s * 0.17, s * 0.17)
+        for i in range(8):
+            a = i * math.pi / 4
+            ca, sa = math.cos(a), math.sin(a)
+            line(0.5 + 0.28 * ca, 0.5 + 0.28 * sa, 0.5 + 0.38 * ca, 0.5 + 0.38 * sa)
+    elif name == "moon":
+        full = QPainterPath()
+        full.addEllipse(QPointF(s * 0.5, s * 0.5), s * 0.34, s * 0.34)
+        bite = QPainterPath()
+        bite.addEllipse(QPointF(s * 0.68, s * 0.34), s * 0.28, s * 0.28)
+        p.drawPath(full.subtracted(bite))
     p.end()
     return QIcon(pm)

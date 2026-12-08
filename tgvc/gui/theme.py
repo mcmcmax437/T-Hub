@@ -273,7 +273,8 @@ def apply(app: QApplication, choice: str | None = None) -> None:
     global current
     current = resolve(choice)
     _use(LIGHT if current == "light" else DARK)
-    app.setStyle("Fusion")
+    if app.style().name().lower() != "fusion":  # повторная установка стиля перекрашивает всё — только раз
+        app.setStyle("Fusion")
     p = QPalette()
     for role, color in {
         QPalette.Window: BG, QPalette.WindowText: TEXT, QPalette.Base: INPUT,

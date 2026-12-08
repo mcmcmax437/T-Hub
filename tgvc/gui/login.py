@@ -2,10 +2,12 @@
 
 import os
 
-from PySide6.QtCore import QObject, QRect, Qt, Signal
+import shiboken6
+
+from PySide6.QtCore import QObject, QPointF, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
-from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QStackedWidget,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+                               QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import config
 from .. import i18n
@@ -16,6 +18,7 @@ from ..keys import (MIN_PASSWORD, create_key, encryption_chosen, encryption_on, 
 from ..remote import is_local_backend, open_remote
 from . import encryption, theme
 from .common import APP_NAME, add_reveal, friendly_error
+from .effects import ThemeReveal, ThemeSwitch
 from .painting import icon
 
 QR_SIZE = 232
@@ -217,7 +220,16 @@ class _QrPage(QWidget):
         lay.addWidget(self.api_link, 0, Qt.AlignHCenter)
 
 
-def _brand_panel(on_language=None) -> QWidget:
+def _theme_switch(on_theme, start: float | None = None) -> ThemeSwitch:
+    """Слайдер «луна / солнце»: тема меняется сразу при нажатии, ручка доезжает уже в новой теме."""
+    light = theme.current == "light"
+    sw = ThemeSwitch(light, start=start)
+    sw.setToolTip(tr("Тёмная тема") if light else tr("Светлая тема"))
+    sw.switched.connect(lambda on: on_theme("light" if on else "dark"))
+    return sw
+
+
+def _brand_panel(on_language=None, on_theme=None, switch_from: float | None = None) -> QWidget:
     w = QWidget()
     w.setObjectName("brandPanel")
     w.setFixedWidth(300)
@@ -259,15 +271,24 @@ def _brand_panel(on_language=None) -> QWidget:
         lay.addLayout(r)
         lay.addSpacing(18)
     lay.addStretch(1)
+    controls = QHBoxLayout()
+    controls.setSpacing(8)
     if on_language:  # выбор языка до входа; смена — перезапуск окна
         lang = QComboBox()
+        lang.setMinimumHeight(36)
         lang.addItem(icon("globe", theme.TEXT, 16), tr("Язык системы"), "system")
         for code, name in i18n.LANGS.items():
             lang.addItem(icon("globe", theme.TEXT, 16), name, code)
         saved = config.load_config().get("language", "system")
         lang.setCurrentIndex(max(0, lang.findData(saved)))
         lang.currentIndexChanged.connect(lambda _: on_language(lang.currentData()))
-        lay.addWidget(lang)
+        controls.addWidget(lang, 1)
+    w.theme_switch = None
+    if on_theme:  # тема до входа; окно перестраивается сразу, с анимацией
+        w.theme_switch = _theme_switch(on_theme, switch_from)
+        controls.addWidget(w.theme_switch, 0, Qt.AlignVCenter)
+    if controls.count():
+        lay.addLayout(controls)
         lay.addSpacing(14)
     foot = QLabel(tr("Вход выполняется напрямую в Telegram. Пароли не покидают этот компьютер."))
     foot.setObjectName("muted")
@@ -282,6 +303,9 @@ class _QrSignals(QObject):
 
 
 class LoginDialog(QDialog):
+    PAGES = ("p_wait", "p_qr", "p_api", "p_phone", "p_code", "p_2fa", "p_mode", "p_unlock", "p_create")
+    FIELDS = ("api_id", "api_hash", "phone", "code", "pw_2fa", "pw_unlock", "pw_new1", "pw_new2")
+
     def __init__(self, worker, parent=None, key_only: bool = False):
         """key_only — только ввести / создать пароль шифрования (включение шифрования в настройках)."""
         super().__init__(parent)
@@ -289,17 +313,46 @@ class LoginDialog(QDialog):
         self.key_only = key_only
         self.account = None
         self.key_record = None
-        self.wants_restart = False  # пользователь сменил язык — app перезапустит приложение
         self._qr_stop = True
         self._qr_running = False
+        self._qr_url = ""
         self._qr_signals = _QrSignals()
         self._qr_signals.url.connect(self._show_qr)
-        self.setWindowTitle(tr("{app} — вход", app=APP_NAME))
         self.setFixedSize(900, 560)
-        root = QHBoxLayout(self)
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self._body = None
+        self._switch_from = None  # положение ручки старого слайдера — новый доигрывает движение
+        self._build()
+        worker.bridge.busy.connect(self._on_busy)
+
+        if key_only:
+            self._prepare_key()
+        elif is_local_backend():
+            self._prepare_key()
+        elif get_api() is None:
+            self._show(self.p_api)
+            self.api_back.hide()
+        else:
+            self._connect()
+
+    def _build(self):
+        """Создаёт всё содержимое окна в текущих теме и языке (повторно — при их смене)."""
+        body = QWidget()
+        self.layout().addWidget(body)
+        self._body = body
+        self.setWindowTitle(tr("{app} — пароль шифрования", app=APP_NAME) if self.key_only
+                            else tr("{app} — вход", app=APP_NAME))
+        root = QHBoxLayout(body)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-        root.addWidget(_brand_panel(self._change_language))
+        if self.key_only:  # окно из настроек: тема и язык меняются там же
+            panel = _brand_panel()
+        else:
+            panel = _brand_panel(self._change_language, self._change_theme, self._switch_from)
+            self._switch_from = None
+        self._theme_switch = panel.theme_switch
+        root.addWidget(panel)
         right = QVBoxLayout()
         right.setContentsMargins(44, 40, 44, 18)
         self.stack = QStackedWidget()
@@ -311,7 +364,6 @@ class LoginDialog(QDialog):
         self.status.setFixedHeight(18)
         right.addWidget(self.status)
         root.addLayout(right, 1)
-        worker.bridge.busy.connect(self._on_busy)
 
         # Ожидание подключения
         self.p_wait = _Page(tr("Подключение к Telegram…"), tr("Секунду, устанавливаем соединение."), tr("Повторить"), "sync")
@@ -327,8 +379,9 @@ class LoginDialog(QDialog):
         self.p_api = _Page(tr("Свой api_id"), tr("Получите <b>api_id</b> и <b>api_hash</b> на "
                            "<a href='https://my.telegram.org'>my.telegram.org</a> → "
                            "API development tools. Они хранятся только на этом компьютере."), tr("Подключиться"), "gear")
-        self.api_id = self.p_api.field("api_id", placeholder=tr("число"))
-        self.api_hash = self.p_api.field("api_hash", password=True, placeholder=tr("32 символа"))
+        self.api_id = self.p_api.field("api_id", placeholder="1234567")
+        self.api_hash = self.p_api.field("api_hash", password=True,
+                                         placeholder="a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6")
         self.p_api.button.clicked.connect(self._submit_api)
         self.api_back = _link("← " + tr("Назад"))
         self.api_back.clicked.connect(self._go_qr)
@@ -337,7 +390,7 @@ class LoginDialog(QDialog):
         # Телефон
         self.p_phone = _Page(tr("Вход по номеру телефона"), tr("Код подтверждения придёт в приложение Telegram."),
                              tr("Получить код"), "phone")
-        self.phone = self.p_phone.field(tr("Телефон"), placeholder="+380XXXXXXXXX")
+        self.phone = self.p_phone.field(tr("Телефон"), placeholder="+380501234567")
         self.p_phone.button.clicked.connect(self._submit_phone)
         back = _link("← " + tr("Вход по QR-коду"))
         back.clicked.connect(self._go_qr)
@@ -345,7 +398,7 @@ class LoginDialog(QDialog):
 
         # Код
         self.p_code = _Page(tr("Код подтверждения"), tr("Введите код из сообщения от Telegram."), tr("Войти"), "check")
-        self.code = self.p_code.field(tr("Код"), password=True)
+        self.code = self.p_code.field(tr("Код"), password=True, placeholder="12345")
         self.p_code.button.clicked.connect(self._submit_code)
         back = _link("← " + tr("Изменить номер"))
         back.clicked.connect(lambda: self._show(self.p_phone))
@@ -354,14 +407,15 @@ class LoginDialog(QDialog):
         # Облачный пароль
         self.p_2fa = _Page(tr("Облачный пароль"), tr("На аккаунте включена двухэтапная аутентификация. "
                            "Введите облачный пароль Telegram."), tr("Войти"), "lock")
-        self.pw_2fa = self.p_2fa.field(tr("Пароль"), password=True)
+        self.pw_2fa = self.p_2fa.field(tr("Пароль"), password=True, placeholder=tr("облачный пароль Telegram"))
         self.p_2fa.button.clicked.connect(self._submit_2fa)
 
         # Пароль шифрования: разблокировать
         self.p_unlock = _Page(tr("Пароль шифрования"),
                               tr("В вашем «Избранном» уже есть ключ {app}. Введите пароль шифрования, "
                                  "который вы задали при первом входе.", app=APP_NAME), tr("Разблокировать"), "key")
-        self.pw_unlock = self.p_unlock.field(tr("Пароль"), password=True)
+        self.pw_unlock = self.p_unlock.field(tr("Пароль"), password=True,
+                                              placeholder=tr("пароль, заданный при первом входе"))
         self.p_unlock.button.clicked.connect(self._submit_unlock)
 
         # Пароль шифрования: создать
@@ -371,7 +425,7 @@ class LoginDialog(QDialog):
                                  "невозможно</b>, запишите его в надёжном месте."), tr("Создать ключ"), "shield")
         self.pw_new1 = self.p_create.field(tr("Пароль"), password=True,
                                            placeholder=tr("не короче {n} символов", n=MIN_PASSWORD))
-        self.pw_new2 = self.p_create.field(tr("Повторите"), password=True)
+        self.pw_new2 = self.p_create.field(tr("Повторите"), password=True, placeholder=tr("тот же пароль ещё раз"))
         self.p_create.button.clicked.connect(self._submit_create)
 
         # Шифровать или нет — спрашиваем один раз, потом меняется в настройках
@@ -380,20 +434,8 @@ class LoginDialog(QDialog):
         self.btn_plain = self.p_mode.add_option(tr("Не шифровать — видеть файлы в «Избранном»"))
         self.btn_plain.clicked.connect(lambda: self._choose_mode(False))
 
-        for p in (self.p_wait, self.p_qr, self.p_api, self.p_phone, self.p_code, self.p_2fa,
-                  self.p_mode, self.p_unlock, self.p_create):
-            self.stack.addWidget(p)
-
-        if key_only:
-            self.setWindowTitle(tr("{app} — пароль шифрования", app=APP_NAME))
-            self._prepare_key()
-        elif is_local_backend():
-            self._prepare_key()
-        elif get_api() is None:
-            self._show(self.p_api)
-            self.api_back.hide()
-        else:
-            self._connect()
+        for name in self.PAGES:
+            self.stack.addWidget(getattr(self, name))
 
     # ---- общее -------------------------------------------------------------------
 
@@ -411,20 +453,81 @@ class LoginDialog(QDialog):
         cfg["language"] = code
         config.save_config(cfg)
         if i18n.resolve(code) != i18n.current:
-            self.wants_restart = True
-            self.reject()
+            # старый вид мягко тает; пересборка — после выхода из сигнала комбобокса
+            self._transition(lambda: i18n.set_language(code))
+
+    def _change_theme(self, choice: str):
+        cfg = config.load_config()
+        cfg["theme"] = choice
+        config.save_config(cfg)
+        if theme.resolve(choice) != theme.current:
+            sw = self._theme_switch
+            center = QPointF(sw.mapTo(self, sw.rect().center())) if sw else None
+            self._switch_from = sw.position() if sw else None  # новый слайдер доиграет движение ручки
+
+            def apply():
+                theme.apply(QApplication.instance(), choice)
+                theme.dark_titlebar(self)
+            self._transition(apply, center)  # новая тема раскрывается кругом от слайдера
+
+    def _transition(self, change, center: QPointF | None = None):
+        """Снимок текущего вида поверх окна → смена (тема / язык) и пересборка → снимок уходит анимацией.
+
+        Пересборка идёт сразу же, но вне обработчика нажатия: старое содержимое окна удаляется
+        до смены стилей, чтобы Qt не перекрашивал то, что всё равно выбрасывается.
+        """
+        reveal = ThemeReveal(self, self.grab(), center, start=False)
+
+        def run():
+            self._rebuild(change)
+            reveal.raise_()
+            reveal.begin()
+        QTimer.singleShot(0, run)
+
+    def _rebuild(self, change=None):
+        """Пересоздать окно в новой теме / на новом языке, сохранив шаг, введённое и состояние."""
+        current = self._page_name(self.stack.currentWidget())
+        enabled = {n: getattr(self, n).isEnabled() for n in self.PAGES}
+        texts = {n: getattr(self, n).text() for n in self.FIELDS}
+        errors = {n: getattr(self, n).error.text() for n in self.PAGES}
+        visible = {"wait_retry": not self.p_wait.button.isHidden(), "qr_retry": not self.p_qr.retry.isHidden(),
+                   "api_back": not self.api_back.isHidden()}
+        status = self.status.text()
+        old, self._body = self._body, None
+        self.layout().removeWidget(old)
+        shiboken6.delete(old)  # сразу, а не deleteLater: иначе смена стилей перекрасит и его
+        if change:
+            change()
+        self._build()
+        for n, t in texts.items():
+            getattr(self, n).setText(t)
+        for n, on in enabled.items():
+            getattr(self, n).setEnabled(on)
+        for n, e in errors.items():
+            getattr(self, n).error.setText(e)
+        self.p_wait.button.setVisible(visible["wait_retry"])
+        self.p_qr.retry.setVisible(visible["qr_retry"])
+        self.api_back.setVisible(visible["api_back"])
+        self.status.setText(status)
+        if self._qr_url:
+            self.p_qr.qr.setPixmap(qr_pixmap(self._qr_url))
+        self.stack.setCurrentWidget(getattr(self, current))
+
+    def _page_name(self, page) -> str:
+        return next((n for n in self.PAGES if getattr(self, n) is page), "p_wait")
 
     def _run(self, page, fn, on_ok, label=""):
         label = label or tr("Подключение…")
         if hasattr(page, "error"):
             page.error.setText("")
         page.setEnabled(False)
+        name = self._page_name(page)  # по имени: окно могло быть пересоздано, пока шёл запрос
 
         def ok(res):
-            page.setEnabled(True)
+            getattr(self, name).setEnabled(True)
             on_ok(res)
 
-        self.worker.submit(fn, ok, lambda e: self._show(page, friendly_error(e)), label)
+        self.worker.submit(fn, ok, lambda e: self._show(getattr(self, name), friendly_error(e)), label)
 
     def _on_busy(self, busy: bool, label: str):
         self.status.setText(label if busy and label else "")
@@ -490,6 +593,7 @@ class LoginDialog(QDialog):
         self.worker.submit(fn, ok, err)
 
     def _show_qr(self, url: str):
+        self._qr_url = url
         self.p_qr.qr.setPixmap(qr_pixmap(url))
 
     def _go_phone(self):

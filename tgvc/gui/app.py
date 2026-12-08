@@ -49,7 +49,8 @@ def restart(app, win) -> None:
         QProcess.startDetached(sys.executable, sys.argv[1:])
     else:
         QProcess.startDetached(sys.executable, ["-m", "tgvc.gui.app"])
-    win.close()
+    if win is not None:
+        win.close()
     app.quit()
 
 
@@ -90,16 +91,32 @@ def main() -> int:
         app.setWindowIcon(QIcon(icon_path))
 
     worker = Worker()
-    win = MainWindow(worker)
+    # Главное окно создаётся, только когда оно нужно (после входа): пока открыто окно входа, его нет,
+    # и смене темы не приходится перекрашивать большое скрытое окно (~0,4 с задержки).
+    win = None
+    started_with = (theme.current, i18n.current)  # в этих теме и языке собраны цвета и тексты модулей
+
+    def main_window() -> MainWindow:
+        nonlocal win
+        if win is None:
+            win = MainWindow(worker)
+            win.logout_requested.connect(logout)
+            win.reset_requested.connect(reset)
+            win.restart_requested.connect(lambda: restart(app, win))
+        return win
 
     def login() -> bool:
-        dlg = LoginDialog(worker, win if win.isVisible() else None)
-        if dlg.exec() != QDialog.Accepted:
-            if dlg.wants_restart:  # сменили язык в окне входа
-                restart(app, win)
+        dlg = LoginDialog(worker, win if win is not None and win.isVisible() else None)
+        accepted = dlg.exec() == QDialog.Accepted
+        if accepted and (theme.current, i18n.current) != started_with:
+            # тему или язык сменили в окне входа (оно перестроилось сразу), а главное окно
+            # и цвета/тексты модулей созданы при запуске — перезапуск после входа обновит всё
+            restart(app, win)
+            return False
+        if not accepted:
             return False
         if dlg.account:
-            win.set_account(dlg.account["name"], True, dlg.account.get("username"))
+            main_window().set_account(dlg.account["name"], True, dlg.account.get("username"))
         return True
 
     def check_session():
@@ -150,16 +167,12 @@ def main() -> int:
 
         worker.submit(fn, done, lambda e: done(), tr("Сброс данных…"))
 
-    win.logout_requested.connect(logout)
-    win.reset_requested.connect(reset)
-    win.restart_requested.connect(lambda: restart(app, win))
-
     if _needs_login():
         if not login():
             return 0
-        win.show()
+        main_window().show()
     else:
-        win.show()
+        main_window().show()
         check_session()
         from .encryption import ask_once  # входили раньше, чем появился выбор, — спросить один раз
         win.check_license()

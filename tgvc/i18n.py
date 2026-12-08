@@ -2,7 +2,8 @@
 
 Исходные тексты в коде — русские, они же ключи словарей переводов (tgvc/locales/*.py).
 Язык выбирается один раз при импорте (настройка «language» в config.json, по умолчанию —
-язык Windows); смена языка применяется после перезапуска, как и смена темы.
+язык Windows); в главном окне смена языка применяется после перезапуска, как и смена темы,
+а окно входа перестраивается сразу (set_language).
 
     tr("Ветка {name} удалена", name=b)       — перевод с подстановкой
     plural(3, "файл|файла|файлов")          — «3 файла» / «3 files» / «3 pliki»
@@ -54,6 +55,15 @@ current = resolve()
 _table: dict = _TABLES[current]
 _reverse: dict | None = None
 _templates: list | None = None
+
+
+def set_language(choice: str | None = None) -> None:
+    """Сменить язык на лету. Действует на тексты, созданные после вызова (окно входа пересоздаётся)."""
+    global current, _table, _reverse, _templates
+    current = resolve(choice)
+    _table = _TABLES[current]
+    _reverse = None
+    _templates = None
 
 
 def tr(src: str, /, **kw) -> str:

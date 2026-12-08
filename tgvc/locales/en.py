@@ -639,4 +639,10 @@ T = {
         'The project history in Telegram has changed (file versions were deleted). Save the changes in the project folder first, then get updates.',
     'История проекта обновлена: на другом компьютере удалены версии файлов.':
         'Project history updated: file versions were deleted on another computer.',
+    # ---- окно входа: примеры и тема ----
+    'облачный пароль Telegram': 'your Telegram cloud password',
+    'пароль, заданный при первом входе': 'the password you set at first sign-in',
+    'тот же пароль ещё раз': 'the same password again',
+    'Светлая тема': 'Light theme',
+    'Тёмная тема': 'Dark theme',
 }
