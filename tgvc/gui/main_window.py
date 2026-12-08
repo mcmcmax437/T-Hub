@@ -307,6 +307,23 @@ class MainWindow(QMainWindow):
         self.nav.button(3).setVisible(admin_access.is_admin())
         self.nav.idClicked.connect(self._nav)
 
+        # вышла новая версия — зелёная кнопка; клик скачивает, проверяет и ставит обновление
+        self.update_info = None
+        self.btn_update = QPushButton()
+        self.btn_update.setObjectName("updateButton")
+        self.btn_update.setIcon(icon("download", "#ffffff", 18))
+        self.btn_update.setIconSize(QSize(18, 18))
+        self.btn_update.setCursor(Qt.PointingHandCursor)
+        self.btn_update.setMinimumHeight(38)
+        self.btn_update.setStyleSheet(
+            f"QPushButton#updateButton {{ background: {theme.GREEN}; color: #ffffff; border: none; "
+            f"border-radius: 8px; text-align: left; padding: 0 12px; font-weight: 600; }}"
+            f"QPushButton#updateButton:hover {{ background: {QColor(theme.GREEN).lighter(112).name()}; }}")
+        self.btn_update.clicked.connect(self._start_update)
+        self.btn_update.setVisible(False)
+        sl.addSpacing(8)
+        sl.addWidget(self.btn_update)
+
         sl.addSpacing(10)
         sl.addWidget(_sep())
         sl.addSpacing(10)
@@ -1232,6 +1249,18 @@ class MainWindow(QMainWindow):
                              + tr("Проекты на компьютере и данные в «Избранном» останутся."))
         if r == QMessageBox.Yes:
             self.logout_requested.emit()
+
+    def set_update(self, info: dict):
+        """Сервер сообщил о новой версии — показать зелёную кнопку «Обновить до X»."""
+        self.update_info = info
+        self.btn_update.setText("  " + tr("Обновить до {v}", v=info.get("latest_version")))
+        self.btn_update.setToolTip(tr("Вышла новая версия T-Hub — скачать и установить"))
+        self.btn_update.setVisible(True)
+
+    def _start_update(self):
+        if self.update_info:
+            from .update_ui import start_update
+            start_update(self, self.update_info, self.worker)
 
     def closeEvent(self, e):
         QSettings("TGVC", "TGVC").setValue("geometry", self.saveGeometry())

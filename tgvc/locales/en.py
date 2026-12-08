@@ -724,6 +724,42 @@ T = {
         'To decline, read the policy to the end',
     'Открыть в браузере':
         'Open in browser',
+    'Обновить до {v}':
+        'Update to {v}',
+    'Вышла новая версия T-Hub — скачать и установить':
+        'A new version of T-Hub is out — download and install',
+    'Обновление T-Hub':
+        'T-Hub update',
+    'Загрузка версии {v}…':
+        'Downloading version {v}…',
+    '{done} из {total} МБ':
+        '{done} of {total} MB',
+    '{done} МБ':
+        '{done} MB',
+    'Не удалось загрузить обновление.':
+        "Couldn't download the update.",
+    'Версия {v} загружена и проверена. Приложение закроется, обновится и откроется снова.':
+        'Version {v} is downloaded and verified. The app will close, update and open again.',
+    'Перезапустить сейчас':
+        'Restart now',
+    'Подождите':
+        'Please wait',
+    'Сейчас идёт работа с Telegram. Перезапустите после её завершения.':
+        "T-Hub is working with Telegram right now. Restart when it's done.",
+    'Не удалось установить обновление':
+        "Couldn't install the update",
+    'Не удалось обновить T-Hub':
+        "Couldn't update T-Hub",
+    'Осталась версия {cur}. Попробуйте ещё раз или скачайте новую версию со страницы релиза.':
+        'You still have version {cur}. Try again or download the new version from the release page.',
+    'T-Hub обновлён до версии {v}':
+        'T-Hub updated to version {v}',
+    'Что нового:':
+        "What's new:",
+    'Исправления и улучшения.':
+        'Fixes and improvements.',
+    'Отлично':
+        'Great',
     'Политика конфиденциальности обновлена':
         'Privacy policy updated',
     'Мы обновили политику конфиденциальности. Прочитайте новую редакцию и примите её или отклоните — при отказе статистика выключится, приложение продолжит работать.':

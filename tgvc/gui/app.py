@@ -188,20 +188,31 @@ def main() -> int:
 
     def check_online(w):
         """Новая редакция политики на сервере и новая версия приложения — в фоне, тихо без сети."""
+        from . import update_ui
+
+        def got_update(info):
+            w.set_update(info)                     # зелёная кнопка «Обновить» в боковой панели
+            update_ui.offer_once(w, info, worker)  # окно — один раз на версию
+
         privacy.check_online(w, lambda c: c == "decline" and getattr(w, "settings", None)
-                             and w.settings.telemetry_sw.setChecked(False))
+                             and w.settings.telemetry_sw.setChecked(False), got_update)
+
+    def after_start(w):
+        from .update_ui import show_finished
+        show_finished(w)          # только что обновились — «Что нового» (или почему не вышло)
+        maybe_show_notice(w)
 
     if _needs_login():
         if not login():
             return 0
         main_window().show()
-        QTimer.singleShot(400, lambda: (maybe_show_notice(win), check_online(win)))
+        QTimer.singleShot(400, lambda: (after_start(win), check_online(win)))
     else:
         main_window().show()
         check_session()
         from .encryption import ask_once  # входили раньше, чем появился выбор, — спросить один раз
         win.check_license()
-        QTimer.singleShot(400, lambda: (maybe_show_notice(win), ask_once(win, worker), check_online(win)))
+        QTimer.singleShot(400, lambda: (after_start(win), ask_once(win, worker), check_online(win)))
     _start_telemetry(app)
     return app.exec()
 

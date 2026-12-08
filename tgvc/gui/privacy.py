@@ -22,7 +22,6 @@ from ..i18n import tr
 from . import dialogs
 
 PRIVACY_URL = "https://github.com/mcmcmax437/T-Hub/blob/main/PRIVACY.md"
-RELEASES_URL = "https://github.com/mcmcmax437/T-Hub/releases/latest"
 RE_VERSION = re.compile(r"\*\*Редакція / Version:\*\*\s*([0-9]+(?:\.[0-9]+)*)")
 CACHE_NAME = "privacy_policy.md"   # последняя скачанная с сервера редакция
 
@@ -66,23 +65,28 @@ def bundled_version() -> str | None:
     return version_of(_read(p)) if p else None
 
 
+# раздел PRIVACY.md («## Polski» и т. д.) и заголовок окна для каждого языка интерфейса
+SECTIONS = {"uk": ("Українська", "Політика конфіденційності T-Hub"),
+            "pl": ("Polski", "Polityka prywatności T-Hub"),
+            "ru": ("Русский", "Политика конфиденциальности T-Hub"),
+            "en": ("English", "T-Hub Privacy Policy")}
+
+
 def policy_markdown(lang: str | None = None, md: str | None = None) -> str:
-    """Раздел политики на языке интерфейса: украинский для uk/ru, английский для остальных."""
+    """Раздел политики на языке интерфейса (uk / pl / ru / en); нет такого раздела — английский."""
     if md is None:
         md = load_policy()[1]
     if not md:
         return ""
     lang = lang or i18n.current
-    m = re.search(r"^## (Українська|English)\s*$", md, re.M)
-    head = md[:m.start()] if m else ""
-    parts = dict(re.findall(r"^## (Українська|English)\s*\n(.*?)(?=^## |\Z)", md, re.M | re.S))
-    body = parts.get("Українська" if lang in ("uk", "ru") else "English")
-    if not body:
-        return md
-    title = re.search(r"^# .*$", head, re.M)
-    meta = re.search(r"^\*\*Редакція.*$", head, re.M)
-    out = (title.group(0) + "\n\n" if title else "") + (meta.group(0) + "\n\n" if meta else "") + body
-    return re.sub(r"\n---\s*\n*$", "\n", out.strip()) + "\n"
+    names = "|".join(re.escape(n) for n, _ in SECTIONS.values())
+    parts = dict(re.findall(rf"^## ({names})[ \t]*\n(.*?)(?=^## |\Z)", md, re.M | re.S))
+    for code in (lang, "en"):
+        name, title = SECTIONS.get(code, SECTIONS["en"])
+        if parts.get(name, "").strip():
+            body = re.sub(r"\n-{3,}\s*$", "", parts[name].strip()).strip()
+            return f"# {title}\n\n{body}\n"
+    return md
 
 
 class PolicyDialog(dialogs.StyledDialog):
@@ -221,8 +225,11 @@ def is_newer_app(latest: str | None) -> bool:
     return bool(latest) and telemetry.version_key(latest) > telemetry.version_key(__version__)
 
 
-def check_online(parent, on_choice=None) -> None:
-    """Спросить сервер о новой редакции политики и новой версии T-Hub (тихо, без сети — ничего)."""
+def check_online(parent, on_choice=None, on_update=None) -> None:
+    """Спросить сервер о новой редакции политики и новой версии T-Hub (тихо, без сети — ничего).
+
+    on_choice(choice) — ответ на новую редакцию; on_update(info) — вышла версия новее этой.
+    """
     from .ads import run_bg
 
     def done(info, err):
@@ -235,23 +242,10 @@ def check_online(parent, on_choice=None) -> None:
             choice = maybe_show_notice(parent, text, v, updated=had_consent)
             if choice and on_choice:
                 on_choice(choice)
-        if is_newer_app(info.get("latest_version")):
-            show_update(parent, info)
+        if is_newer_app(info.get("latest_version")) and on_update:
+            on_update(info)
 
     run_bg(_fetch_online, done)
-
-
-def show_update(parent, info: dict) -> None:
-    """Предложить скачать новую версию T-Hub (при каждом запуске, пока приложение не обновлено)."""
-    d = dialogs.StyledDialog(parent, tr("Доступна новая версия T-Hub"), "info",
-                             tr("Вышла версия {new}, у вас — {cur}. Обновите приложение: в новой версии "
-                                "исправления и актуальная политика конфиденциальности.",
-                                new=info.get("latest_version"), cur=__version__))
-    d.add_button(tr("Позже"), "later")
-    d.add_button(tr("Скачать"), "download", "accent").setFocus()
-    d.exec()
-    if d.result_value == "download":
-        QDesktopServices.openUrl(QUrl(info.get("release_page") or RELEASES_URL))
 
 
 def forget_my_data(parent) -> None:

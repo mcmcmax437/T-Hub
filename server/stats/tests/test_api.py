@@ -167,7 +167,8 @@ def app_meta(c, tmp):
     stats_app._hits.clear()
     calls = []
     meta._fetch_release = lambda: calls.append(1) or {"version": "0.3.0", "page": "https://example/rel",
-                                                      "download": "https://example/T-Hub.zip"}
+                                                      "download": "https://example/T-Hub.zip",
+                                                      "sha256": "ab" * 32, "size": 123, "notes": "N"}
     meta._release.update(at=0.0, value=None)
     pol = Path(tmp) / "PRIVACY.md"
     pol.write_text("\n".join(["# P", "", "**Редакція / Version:** 1.2 · **Діє з / Effective:** 01.01.2027", "",
@@ -175,7 +176,8 @@ def app_meta(c, tmp):
     os.environ["PRIVACY_FILE"] = str(pol)
     r = c.get("/v1/meta").json()
     assert r["policy_version"] == "1.2" and r["latest_version"] == "0.3.0", r
-    assert r["download_url"].endswith(".zip"), r
+    assert r["download_url"].endswith(".zip") and r["download_sha256"] == "ab" * 32, r
+    assert r["download_size"] == 123 and r["release_notes"] == "N", r
     c.get("/v1/meta")
     assert len(calls) == 1, "релиз должен кешироваться"
     t = c.get("/v1/privacy").json()

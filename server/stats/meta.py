@@ -5,7 +5,9 @@
 изменить PRIVACY.md, поднять номер редакции и отправить в main — GitHub Actions задеплоит файл.
 
 Последняя версия приложения — последний релиз на GitHub (кешируется на час; без связи с GitHub — последнее
-известное значение).
+известное значение). Для обновления из приложения отдаются ссылка на zip, его размер и SHA-256 (поле digest,
+которое GitHub считает сам, или строка «SHA-256 … `хеш`» в описании релиза) — приложение ставит обновление,
+только если хеш скачанного файла совпал.
 """
 
 import json
@@ -19,6 +21,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = os.environ.get("GITHUB_REPO", "mcmcmax437/T-Hub")
 RE_VERSION = re.compile(r"\*\*Редакція / Version:\*\*\s*([0-9]+(?:\.[0-9]+)*)")
+RE_SHA_NOTE = re.compile(r"SHA-256[^`\n]*`([0-9A-Fa-f]{64})`")
 RELEASE_TTL = 3600
 
 _lock = threading.Lock()
@@ -49,11 +52,16 @@ def _fetch_release() -> dict | None:
         data = json.loads(r.read())
     if data.get("draft") or data.get("prerelease"):
         return None
-    asset = next((a.get("browser_download_url") for a in data.get("assets") or []
-                  if str(a.get("name", "")).lower().endswith((".zip", ".exe"))), None)
+    asset = next((a for a in data.get("assets") or [] if str(a.get("name", "")).lower().endswith(".zip")), None) or {}
+    sha = str(asset.get("digest") or "")
+    sha = sha.split(":", 1)[1] if sha.lower().startswith("sha256:") else ""
+    if not sha:
+        m = RE_SHA_NOTE.search(str(data.get("body") or ""))
+        sha = m.group(1) if m else ""
     return {"version": str(data.get("tag_name", "")).lstrip("vV") or None,
             "page": data.get("html_url") or f"https://github.com/{REPO}/releases/latest",
-            "download": asset}
+            "download": asset.get("browser_download_url"), "sha256": sha.lower() or None,
+            "size": asset.get("size"), "notes": str(data.get("body") or "")[:8000]}
 
 
 def latest_release() -> dict | None:
@@ -75,4 +83,5 @@ def info() -> dict:
     rel = latest_release() or {}
     return {"policy_version": ver, "latest_version": rel.get("version"),
             "release_page": rel.get("page") or f"https://github.com/{REPO}/releases/latest",
-            "download_url": rel.get("download")}
+            "download_url": rel.get("download"), "download_sha256": rel.get("sha256"),
+            "download_size": rel.get("size"), "release_notes": rel.get("notes")}
