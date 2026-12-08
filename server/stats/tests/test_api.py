@@ -4,6 +4,7 @@
 """
 
 import hashlib
+import re
 import os
 import sys
 import tempfile
@@ -160,6 +161,36 @@ def ip_and_forget(c, db):
     assert c.post("/v1/forget", json={"install_id": "bad"}).status_code == 400
 
 
+def app_meta(c, tmp):
+    """Редакция политики из PRIVACY.md и последняя версия из релизов GitHub (без сети — подмена)."""
+    import meta
+    stats_app._hits.clear()
+    calls = []
+    meta._fetch_release = lambda: calls.append(1) or {"version": "0.3.0", "page": "https://example/rel",
+                                                      "download": "https://example/T-Hub.zip"}
+    meta._release.update(at=0.0, value=None)
+    pol = Path(tmp) / "PRIVACY.md"
+    pol.write_text("\n".join(["# P", "", "**Редакція / Version:** 1.2 · **Діє з / Effective:** 01.01.2027", "",
+                              "## English", "Text", ""]), "utf-8")
+    os.environ["PRIVACY_FILE"] = str(pol)
+    r = c.get("/v1/meta").json()
+    assert r["policy_version"] == "1.2" and r["latest_version"] == "0.3.0", r
+    assert r["download_url"].endswith(".zip"), r
+    c.get("/v1/meta")
+    assert len(calls) == 1, "релиз должен кешироваться"
+    t = c.get("/v1/privacy").json()
+    assert t["version"] == "1.2" and "## English" in t["text"], t
+    # GitHub недоступен — последнее известное значение
+    def boom():
+        raise OSError("offline")
+    meta._fetch_release = boom
+    meta._release["at"] = 0.0
+    assert c.get("/v1/meta").json()["latest_version"] == "0.3.0"
+    # настоящий PRIVACY.md репозитория читается и разбирается
+    os.environ.pop("PRIVACY_FILE")
+    assert re.match(r"^\d+(\.\d+)*$", c.get("/v1/meta").json()["policy_version"] or "")
+
+
 def main():
     db = DB(os.environ["DB_URL"])
     assert migrate(db, log=lambda *_: None) == ["001_init.sql", "002_admin_sessions.sql", "003_reports.sql", "004_ip_security.sql"]
@@ -216,6 +247,7 @@ def main():
     admin_login(c)
     problem_reports(c, db)
     ip_and_forget(c, db)
+    app_meta(c, TMP)
     print("СЕРВИС СТАТИСТИКИ: ВСЕ ТЕСТЫ ПРОЙДЕНЫ")
 
 

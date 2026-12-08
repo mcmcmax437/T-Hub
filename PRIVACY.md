@@ -10,8 +10,14 @@
 
 ### 1. Хто відповідає за дані
 
-Володілець (контролер) персональних даних: **[НАЗВА ФОП / КОМПАНІЇ]**, [РНОКПП / ЄДРПОУ],
-[АДРЕСА], Україна. Контакт для питань і запитів щодо даних: **[EMAIL]**.
+Володілець (контролер) персональних даних: **MAKSYM TERESHKOVYCH** — одноосібна підприємницька діяльність
+(jednoosobowa działalność gospodarcza), зареєстрована в Польщі в реєстрі CEIDG.
+NIP: 7822951222 · REGON: 540928505 · Польща.
+Адреса — у публічному записі CEIDG: знайдіть фірму за NIP у
+[пошуку фірм на biznes.gov.pl](https://www.biznes.gov.pl/pl/wyszukiwarka-firm/).
+
+Питання та запити щодо даних надсилайте на **mcmcmax437@gmail.com**. Контролер розташований у Польщі, тому провідний
+наглядовий орган — Prezes Urzędu Ochrony Danych Osobowych (UODO).
 
 Ця політика стосується застосунку T-Hub для Windows і сервера статистики `thub.tereshkovych.com.ua`.
 
@@ -58,7 +64,9 @@ T-Hub підключається до серверів Telegram напряму �
 
 ### 5. Кому передаються дані
 
-- **Хостинг сервера:** [ХОСТИНГ-ПРОВАЙДЕР, КРАЇНА]. Сервер статистики розміщено в цього провайдера.
+- **Хостинг сервера:** ТОВ «Хостінг Україна» (ukraine.com.ua). Сервер статистики розташований в Україні,
+  тобто поза ЄЕЗ. Передача даних туди відбувається на підставі стандартних договірних умов ЄС
+  (ст. 46 GDPR).
 - **Telegram:** доставка звітів про проблеми розробнику.
 - **Lemon Squeezy:** лише якщо ви купуєте T-Hub Pro. Цей сервіс обробляє оплату й перевірку ключа
   ліцензії (ключ і випадкова назва пристрою) за
@@ -84,13 +92,14 @@ GDPR.
 - **Видалити:** Налаштування → «Видалити мої дані із сервера». Сервер одразу видаляє події, IP-адреси
   та звіти цього встановлення.
 - **Заперечити:** вимкніть статистику в налаштуваннях.
-- **Інші запити:** напишіть на [EMAIL] і вкажіть ID встановлення (Налаштування → «Статистика
+- **Інші запити:** напишіть на mcmcmax437@gmail.com і вкажіть ID встановлення (Налаштування → «Статистика
   використання»). Ми відповімо протягом 30 днів.
 
 Ви також можете подати скаргу до наглядового органу:
-- в Україні — до Уповноваженого Верховної Ради України з прав людини;
-- у Польщі — до UODO;
-- в іншій країні ЄС — до місцевого органу захисту даних.
+- у Польщі — до Prezes Urzędu Ochrony Danych Osobowych (UODO, ul. Stawki 2, 00-193 Warszawa, uodo.gov.pl) —
+  провідного органу для цього контролера;
+- в іншій країні ЄС — до місцевого органу захисту даних;
+- в Україні — до Уповноваженого Верховної Ради України з прав людини.
 
 ### 7. Діти
 
@@ -112,8 +121,14 @@ T-Hub не призначений для дітей до 16 років, і ми 
 
 ### 1. Who is responsible
 
-Data controller: **[COMPANY / SOLE PROPRIETOR NAME]**, [TAX / REGISTRATION ID], [ADDRESS], Ukraine.
-Contact for privacy questions and requests: **[EMAIL]**.
+Data controller: **MAKSYM TERESHKOVYCH**, a sole proprietorship (jednoosobowa działalność gospodarcza)
+registered in Poland in the CEIDG register.
+NIP: 7822951222 · REGON: 540928505 · Poland.
+The address is in the public CEIDG entry: search for the company by NIP in the
+[company search on biznes.gov.pl](https://www.biznes.gov.pl/pl/wyszukiwarka-firm/).
+
+Send privacy questions and requests to **mcmcmax437@gmail.com**. The controller is established in Poland, so the lead
+supervisory authority is the President of the Personal Data Protection Office (UODO).
 
 This policy covers the T-Hub app for Windows and the statistics server `thub.tereshkovych.com.ua`.
 
@@ -158,7 +173,8 @@ through Telegram's servers.
 
 ### 5. Recipients
 
-- **Server hosting:** [HOSTING PROVIDER, COUNTRY]. The statistics server is hosted there.
+- **Server hosting:** Hosting Ukraine LLC (ukraine.com.ua). The statistics server is located in Ukraine,
+  outside the EEA. Data is transferred there under the EU Standard Contractual Clauses (Art. 46 GDPR).
 - **Telegram:** delivers problem reports to the developer.
 - **Lemon Squeezy:** only if you buy T-Hub Pro. It handles payments and license checks (the license
   key and a random device name) under [its own policy](https://www.lemonsqueezy.com/privacy).
@@ -182,13 +198,14 @@ How to use these rights:
 - **Delete:** Settings → "Delete my data from the server". The server immediately deletes the
   events, IP addresses and reports of this install.
 - **Object:** turn off statistics in Settings.
-- **Other requests:** email [EMAIL] with your install ID (Settings → "Usage statistics"). We reply
+- **Other requests:** email mcmcmax437@gmail.com with your install ID (Settings → "Usage statistics"). We reply
   within 30 days.
 
 You can also complain to a supervisory authority:
-- in Ukraine, the Ukrainian Parliament Commissioner for Human Rights;
-- in Poland, UODO;
-- elsewhere in the EU, your local data protection authority.
+- in Poland, the President of the Personal Data Protection Office (UODO, ul. Stawki 2, 00-193 Warszawa,
+  uodo.gov.pl), the lead authority for this controller;
+- elsewhere in the EU, your local data protection authority;
+- in Ukraine, the Ukrainian Parliament Commissioner for Human Rights.
 
 ### 7. Children
 

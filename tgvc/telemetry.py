@@ -12,6 +12,7 @@
 
 import json
 import platform
+import re
 import threading
 import time
 import urllib.request
@@ -22,7 +23,6 @@ from . import __version__, config
 ENDPOINT = "https://thub.tereshkovych.com.ua/v1"
 FLUSH_EVERY = 60.0
 MAX_QUEUE = 500
-POLICY_VERSION = 1   # редакция PRIVACY.md; при существенных изменениях увеличить — спросим согласие снова
 ALIVE_EVERY = 300.0  # с — как часто отмечать «сессия ещё идёт» (на случай аварийного закрытия)
 
 _lock = threading.Lock()
@@ -42,22 +42,67 @@ def enabled() -> bool:
     return bool(config.load_config().get("telemetry", True))
 
 
+# ---- согласие с политикой конфиденциальности ------------------------------------------------
+# Редакция политики — строка «Редакція / Version: 1.1» в PRIVACY.md. Требуемая редакция — самая новая из
+# известных: вшитой в приложение и той, что сообщил сервер (GET /v1/meta). Согласие хранится с номером
+# редакции; если требуемая новее — выбора нет, и статистика не отправляется, пока пользователь не ответит.
+
+def version_key(v) -> tuple:
+    """«1.10» > «1.9», «1.0» == «1»."""
+    parts = [int(x) for x in re.findall(r"\d+", str(v or ""))]
+    while parts and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
+
+
+def policy_required() -> str:
+    return str(config.load_config().get("policy_required") or "1")
+
+
+def require_policy(version) -> bool:
+    """Запомнить, что нужна как минимум эта редакция. True — требование выросло."""
+    if version and version_key(version) > version_key(policy_required()):
+        config.update_config({"policy_required": str(version)})
+        return True
+    return False
+
+
 def consented() -> bool | None:
-    """Выбор по текущей редакции политики: True — принята, False — отклонена, None — ещё не спрашивали.
+    """Выбор по требуемой редакции политики: True — принята, False — отклонена, None — ещё не спрашивали.
 
     Пока выбора нет, события копятся локально и не отправляются.
     """
     c = config.load_config().get("privacy_consent")
-    if isinstance(c, dict) and c.get("v", 0) >= POLICY_VERSION:
+    if isinstance(c, dict) and version_key(c.get("v")) >= version_key(policy_required()):
         return bool(c.get("accepted"))
     return None
 
 
-def set_consent(accepted: bool) -> None:
-    """Записать выбор. Отказ выключает статистику (её можно включить позже в Настройках)."""
-    config.update_config({"privacy_consent": {"v": POLICY_VERSION, "accepted": bool(accepted)}})
+def set_consent(accepted: bool, version=None) -> None:
+    """Записать выбор по редакции version. Отказ выключает статистику (её можно включить позже в Настройках)."""
+    version = str(version or policy_required())
+    require_policy(version)
+    config.update_config({"privacy_consent": {"v": version, "accepted": bool(accepted)}})
     if not accepted:
         set_enabled(False)
+
+
+def _get_json(path: str, timeout: float) -> dict:
+    req = urllib.request.Request(endpoint() + path, headers={"User-Agent": f"T-Hub/{__version__}"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = json.loads(r.read() or b"{}")
+    return data if isinstance(data, dict) else {}
+
+
+def fetch_meta(timeout: float = 8.0) -> dict:
+    """{policy_version, latest_version, release_page, download_url} с сервера. Бросает исключение без сети."""
+    return _get_json("/meta", timeout)
+
+
+def fetch_policy(timeout: float = 10.0) -> tuple[str | None, str]:
+    """(редакция, текст PRIVACY.md) с сервера."""
+    d = _get_json("/privacy", timeout)
+    return d.get("version"), str(d.get("text") or "")
 
 
 def set_enabled(on: bool) -> None:

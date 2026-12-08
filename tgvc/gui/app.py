@@ -181,20 +181,27 @@ def main() -> int:
 
     def maybe_show_notice(w):
         """Политика конфиденциальности при первом запуске: принять / отклонить (отказ выключает статистику)."""
-        if privacy.maybe_show_notice(w) == "decline" and getattr(w, "settings", None):
-            w.settings.telemetry_sw.setChecked(False)
+        def sync(choice):
+            if choice == "decline" and getattr(w, "settings", None):
+                w.settings.telemetry_sw.setChecked(False)
+        sync(privacy.maybe_show_notice(w))
+
+    def check_online(w):
+        """Новая редакция политики на сервере и новая версия приложения — в фоне, тихо без сети."""
+        privacy.check_online(w, lambda c: c == "decline" and getattr(w, "settings", None)
+                             and w.settings.telemetry_sw.setChecked(False))
 
     if _needs_login():
         if not login():
             return 0
         main_window().show()
-        QTimer.singleShot(400, lambda: maybe_show_notice(win))
+        QTimer.singleShot(400, lambda: (maybe_show_notice(win), check_online(win)))
     else:
         main_window().show()
         check_session()
         from .encryption import ask_once  # входили раньше, чем появился выбор, — спросить один раз
         win.check_license()
-        QTimer.singleShot(400, lambda: (maybe_show_notice(win), ask_once(win, worker)))
+        QTimer.singleShot(400, lambda: (maybe_show_notice(win), ask_once(win, worker), check_online(win)))
     _start_telemetry(app)
     return app.exec()
 

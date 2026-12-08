@@ -1,5 +1,7 @@
 # Автодеплой сервиса статистики на VPS.
-# Срабатывает, когда в main меняется server/stats/** (или вручную: Actions → Run workflow).
+# Срабатывает, когда в main меняется server/stats/** или PRIVACY.md (или вручную: Actions → Run workflow).
+# PRIVACY.md кладётся рядом с app.py: по строке «Редакція / Version» приложение узнаёт о новой редакции
+# политики и просит принять её заново (GET /v1/meta, /v1/privacy).
 # Сначала тесты (SQLite), затем архив отправляется на сервер ключом, которому разрешено только
 # запустить /usr/src/T-Hub-data-collection/deploy.sh: тот ставит зависимости, применяет новые миграции базы
 # (server/stats/migrations/00N_*.sql), перезапускает службу и откатывается, если она не поднялась.
@@ -17,6 +19,7 @@ on:
     branches: [main]
     paths:
       - "server/stats/**"
+      - "PRIVACY.md"
       - ".github/workflows/deploy-stats.yml"
   workflow_dispatch:
 
@@ -56,7 +59,7 @@ jobs:
           HOST: ${{ secrets.VPS_HOST }}
           USER_NAME: ${{ secrets.VPS_USER }}
         run: |
-          tar -czf - -C server/stats --exclude tests --exclude deploy . \
+          tar -czf - -C server/stats --exclude tests --exclude deploy . -C ../.. PRIVACY.md \
             | ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -T                 "${USER_NAME:-root}@$HOST" /usr/src/T-Hub-data-collection/deploy.sh
       - name: Health check
         run: curl -fsS https://thub.tereshkovych.com.ua/v1/health

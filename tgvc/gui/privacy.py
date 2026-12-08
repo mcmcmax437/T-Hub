@@ -1,8 +1,13 @@
-"""Политика конфиденциальности: просмотр в приложении, принятие/отказ при первом запуске, удаление данных с сервера.
+"""Политика конфиденциальности: просмотр в приложении, принятие/отказ, новые редакции, удаление данных с сервера.
 
-Текст — PRIVACY.md из корня репозитория (в exe кладётся рядом с этим модулем). Пока пользователь не сделал
-выбор, статистика копится только локально и не отправляется (telemetry.consented()).
-«Отклонить» выключает статистику; приложение работает как обычно.
+Текст — PRIVACY.md из корня репозитория (в exe кладётся рядом с этим модулем). Номер редакции — строка
+«**Редакція / Version:** 1.0». При запуске приложение спрашивает у сервера (GET /v1/meta) текущую редакцию:
+если она новее принятой — скачивает текст (GET /v1/privacy), сохраняет копию в папке данных и снова просит
+«Принять» / «Отклонить». Так новую политику видят и те, кто ещё не обновил приложение; им же сервер сообщает
+последнюю версию T-Hub — показываем предложение обновиться.
+
+Пока по требуемой редакции нет выбора, статистика копится только локально и не отправляется
+(telemetry.consented()). «Отклонить» выключает статистику; приложение работает как обычно.
 """
 
 import os
@@ -12,15 +17,19 @@ from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QLabel, QPushButton, QTextBrowser
 
-from .. import config, i18n, telemetry
+from .. import __version__, config, i18n, telemetry
 from ..i18n import tr
 from . import dialogs
 
 PRIVACY_URL = "https://github.com/mcmcmax437/T-Hub/blob/main/PRIVACY.md"
-NOTICE_VERSION = telemetry.POLICY_VERSION   # увеличить там при существенном изменении политики
+RELEASES_URL = "https://github.com/mcmcmax437/T-Hub/releases/latest"
+RE_VERSION = re.compile(r"\*\*Редакція / Version:\*\*\s*([0-9]+(?:\.[0-9]+)*)")
+CACHE_NAME = "privacy_policy.md"   # последняя скачанная с сервера редакция
+
+_asked = False   # окно согласия уже показывали в этом запуске — второй раз не навязываем
 
 
-def _policy_path() -> str | None:
+def _bundled_path() -> str | None:
     here = os.path.dirname(os.path.abspath(__file__))
     for p in (os.path.join(here, "PRIVACY.md"),                        # в собранном exe
               os.path.join(here, os.pardir, os.pardir, "PRIVACY.md")):  # из исходников
@@ -29,13 +38,40 @@ def _policy_path() -> str | None:
     return None
 
 
-def policy_markdown(lang: str | None = None) -> str:
-    """Раздел политики на языке интерфейса: украинский для uk/ru, английский для остальных."""
-    p = _policy_path()
-    if not p:
+def _read(p) -> str:
+    try:
+        with open(p, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
         return ""
-    with open(p, encoding="utf-8") as f:
-        md = f.read()
+
+
+def version_of(text: str) -> str | None:
+    m = RE_VERSION.search(text or "")
+    return m.group(1) if m else None
+
+
+def load_policy() -> tuple[str | None, str]:
+    """(редакция, текст) — самая новая из вшитой в приложение и скачанной с сервера."""
+    best = (None, "")
+    for text in (_read(_bundled_path()) if _bundled_path() else "", _read(config.home() / CACHE_NAME)):
+        v = version_of(text)
+        if text and (not best[1] or telemetry.version_key(v) > telemetry.version_key(best[0])):
+            best = (v, text)
+    return best
+
+
+def bundled_version() -> str | None:
+    p = _bundled_path()
+    return version_of(_read(p)) if p else None
+
+
+def policy_markdown(lang: str | None = None, md: str | None = None) -> str:
+    """Раздел политики на языке интерфейса: украинский для uk/ru, английский для остальных."""
+    if md is None:
+        md = load_policy()[1]
+    if not md:
+        return ""
     lang = lang or i18n.current
     m = re.search(r"^## (Українська|English)\s*$", md, re.M)
     head = md[:m.start()] if m else ""
@@ -52,13 +88,15 @@ def policy_markdown(lang: str | None = None) -> str:
 class PolicyDialog(dialogs.StyledDialog):
     """Окно с полным текстом политики.
 
-    consent=True — первый запуск: «Принять» доступна сразу, «Отклонить» — только после прокрутки до конца.
+    consent=True — нужен выбор: «Принять» доступна сразу, «Отклонить» — только после прокрутки до конца.
     consent=False — просто чтение (из Настроек), кнопка «Закрыть».
+    updated=True — это новая редакция: другой вводный текст.
     """
 
-    def __init__(self, parent, consent: bool):
-        super().__init__(parent, tr("Политика конфиденциальности"), "shield",
-                         notice_text() if consent else "")
+    def __init__(self, parent, consent: bool, text: str | None = None, updated: bool = False):
+        intro = (updated_text() if updated else notice_text()) if consent else ""
+        super().__init__(parent, tr("Политика конфиденциальности обновлена") if updated
+                         else tr("Политика конфиденциальности"), "shield", intro)
         self.setMinimumWidth(720)
         self.setMaximumWidth(16777215)
         self.resize(780, 640)
@@ -66,7 +104,7 @@ class PolicyDialog(dialogs.StyledDialog):
         self.view.setOpenExternalLinks(True)
         self.view.setMinimumHeight(360)
         self.view.document().setDocumentMargin(10)
-        md = policy_markdown()
+        md = policy_markdown(md=text)
         if md:
             self.view.setMarkdown(md)
         else:
@@ -115,7 +153,7 @@ class PolicyDialog(dialogs.StyledDialog):
 
 
 def open_policy(parent=None) -> None:
-    """Прочитать политику внутри приложения (из Настроек)."""
+    """Прочитать политику внутри приложения (из Настроек) — самую новую известную редакцию."""
     PolicyDialog(parent, consent=False).exec()
 
 
@@ -126,19 +164,94 @@ def notice_text() -> str:
               "а данные — удалить в Настройках.")
 
 
-def maybe_show_notice(parent) -> str | None:
-    """Первый запуск (или новая редакция политики): принять или отклонить.
+def updated_text() -> str:
+    return tr("Мы обновили политику конфиденциальности. Прочитайте новую редакцию и примите её или отклоните — "
+              "при отказе статистика выключится, приложение продолжит работать.")
 
-    Возвращает "accept" / "decline", None — окно не нужно или закрыто без выбора (покажется в следующий раз).
+
+def maybe_show_notice(parent, text: str | None = None, version: str | None = None,
+                      updated: bool = False) -> str | None:
+    """Спросить согласие, если по требуемой редакции ещё нет выбора.
+
+    Без text — вшитая/сохранённая политика (первый запуск); с text — новая редакция с сервера.
+    Возвращает "accept" / "decline", None — окно не нужно или закрыто без выбора (спросим в следующий раз).
     """
+    global _asked
+    if text is None:
+        version, text = load_policy()
+        telemetry.require_policy(bundled_version())
+    telemetry.require_policy(version)
     if telemetry.consented() is not None:
         return None
-    d = PolicyDialog(parent, consent=True)
+    if telemetry.version_key(version) < telemetry.version_key(telemetry.policy_required()):
+        return None  # нужная редакция ещё не скачана — спросим, когда будет текст
+    if _asked:
+        return None
+    _asked = True
+    d = PolicyDialog(parent, consent=True, text=text, updated=updated)
     d.exec()
     choice = d.result_value if d.result_value in ("accept", "decline") else None
     if choice:
-        telemetry.set_consent(choice == "accept")
+        telemetry.set_consent(choice == "accept", version or telemetry.policy_required())
     return choice
+
+
+# ---- проверка при запуске: новая редакция политики и новая версия приложения -------------------
+
+def _fetch_online() -> dict:
+    """В фоне: meta с сервера и, если редакция новее известной, её текст (сохраняется в папке данных)."""
+    info = telemetry.fetch_meta()
+    ver = info.get("policy_version")
+    known = load_policy()[0]
+    if ver and telemetry.version_key(ver) > telemetry.version_key(known):
+        v, text = telemetry.fetch_policy()
+        if text and version_of(text):
+            _save_cache(text)
+    return info
+
+
+def _save_cache(text: str) -> None:
+    path = config.home() / CACHE_NAME
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, "utf-8")
+    os.replace(tmp, path)
+
+
+def is_newer_app(latest: str | None) -> bool:
+    return bool(latest) and telemetry.version_key(latest) > telemetry.version_key(__version__)
+
+
+def check_online(parent, on_choice=None) -> None:
+    """Спросить сервер о новой редакции политики и новой версии T-Hub (тихо, без сети — ничего)."""
+    from .ads import run_bg
+
+    def done(info, err):
+        if err or not info:
+            return
+        had_consent = isinstance(config.load_config().get("privacy_consent"), dict)
+        telemetry.require_policy(info.get("policy_version"))  # до ответа статистика не отправляется
+        if telemetry.consented() is None:
+            v, text = load_policy()
+            choice = maybe_show_notice(parent, text, v, updated=had_consent)
+            if choice and on_choice:
+                on_choice(choice)
+        if is_newer_app(info.get("latest_version")):
+            show_update(parent, info)
+
+    run_bg(_fetch_online, done)
+
+
+def show_update(parent, info: dict) -> None:
+    """Предложить скачать новую версию T-Hub (при каждом запуске, пока приложение не обновлено)."""
+    d = dialogs.StyledDialog(parent, tr("Доступна новая версия T-Hub"), "info",
+                             tr("Вышла версия {new}, у вас — {cur}. Обновите приложение: в новой версии "
+                                "исправления и актуальная политика конфиденциальности.",
+                                new=info.get("latest_version"), cur=__version__))
+    d.add_button(tr("Позже"), "later")
+    d.add_button(tr("Скачать"), "download", "accent").setFocus()
+    d.exec()
+    if d.result_value == "download":
+        QDesktopServices.openUrl(QUrl(info.get("release_page") or RELEASES_URL))
 
 
 def forget_my_data(parent) -> None:

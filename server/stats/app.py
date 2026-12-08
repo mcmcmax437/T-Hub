@@ -11,6 +11,8 @@ GET  /v1/health  — проверка, что сервис жив (для деп
 функций и округлённые объёмы. Страна определяется по IP. Сам IP хранится IP_RETENTION_DAYS (90)
 дней отдельно (install_ips) — только для защиты от злоупотреблений, в сводке не используется.
 POST /v1/forget удаляет все данные установки по её ID.
+GET /v1/meta — редакция политики конфиденциальности и последняя версия T-Hub (проверка при запуске);
+GET /v1/privacy — текст политики (PRIVACY.md) для повторного согласия без обновления приложения.
 """
 
 import asyncio
@@ -33,6 +35,7 @@ from fastapi import FastAPI, HTTPException, Request  # noqa: E402
 from fastapi.concurrency import run_in_threadpool  # noqa: E402
 
 import admin_auth  # noqa: E402
+import meta  # noqa: E402
 import reports  # noqa: E402
 from db import DB  # noqa: E402
 from settings import load_env  # noqa: E402
@@ -321,6 +324,23 @@ app = FastAPI(title="T-Hub Stats", docs_url=None, redoc_url=None, openapi_url=No
 @app.get("/v1/health")
 async def health():
     return {"ok": True}
+
+
+@app.get("/v1/meta")
+async def app_meta(request: Request):
+    if not rate_ok(client_ip(request)):
+        raise HTTPException(429, "too many requests")
+    return await run_in_threadpool(meta.info)
+
+
+@app.get("/v1/privacy")
+async def privacy_text(request: Request):
+    if not rate_ok(client_ip(request)):
+        raise HTTPException(429, "too many requests")
+    ver, text = meta.policy()
+    if not text:
+        raise HTTPException(404, "no policy")
+    return {"version": ver, "text": text}
 
 
 @app.post("/v1/events")

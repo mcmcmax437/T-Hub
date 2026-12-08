@@ -724,6 +724,18 @@ T = {
         'Aby odrzucić, przeczytaj politykę do końca',
     'Открыть в браузере':
         'Otwórz w przeglądarce',
+    'Политика конфиденциальности обновлена':
+        'Polityka prywatności została zaktualizowana',
+    'Мы обновили политику конфиденциальности. Прочитайте новую редакцию и примите её или отклоните — при отказе статистика выключится, приложение продолжит работать.':
+        'Zaktualizowaliśmy politykę prywatności. Przeczytaj nową wersję i zaakceptuj ją lub odrzuć — po odrzuceniu statystyki zostaną wyłączone, a aplikacja będzie działać dalej.',
+    'Доступна новая версия T-Hub':
+        'Dostępna jest nowa wersja T-Hub',
+    'Вышла версия {new}, у вас — {cur}. Обновите приложение: в новой версии исправления и актуальная политика конфиденциальности.':
+        'Wyszła wersja {new}, a Ty masz {cur}. Zaktualizuj aplikację: nowa wersja zawiera poprawki i aktualną politykę prywatności.',
+    'Позже':
+        'Później',
+    'Скачать':
+        'Pobierz',
     'Удалить мои данные с сервера?':
         'Usunąć moje dane z serwera?',
     'С сервера статистики будут удалены все события, IP-адреса и отчёты этого компьютера. Ваши проекты и файлы в Telegram это не затронет.':
