@@ -31,6 +31,7 @@ from .painting import icon
 from .versions import auto_push
 from .anim_widgets import ThemeSwitch
 from .stats_page import StatsPage
+from .storage_page import StoragePage
 from . import autosync
 
 ICON_PATH = os.path.join(os.path.dirname(__file__), "icon.png")
@@ -259,6 +260,9 @@ class MainWindow(QMainWindow):
         self.stats = StatsPage()  # только для аккаунта администратора
         self.stats.access_lost.connect(self._admin_changed)
         self.pages.addWidget(self.stats)
+        self.storage = StoragePage(self.worker)
+        self.storage.message.connect(self.show_message)
+        self.pages.addWidget(self.storage)
         root.addWidget(self.pages, 1)
         self.drop_overlay = DropOverlay(central)
         self._sync_folder_tree()
@@ -293,8 +297,9 @@ class MainWindow(QMainWindow):
         sl.addSpacing(10)
 
         self.nav = QButtonGroup(side)
-        for i, (ic, text) in enumerate((("folder", tr("Проекты")), ("star", tr("Избранное")), ("gear", tr("Настройки")),
-                                        ("chart", tr("Статистика")))):
+        # id кнопок не совпадают с порядком: «Хранилище» (4) добавлено позже, но стоит после «Избранного»
+        for i, ic, text in ((0, "folder", tr("Проекты")), (1, "star", tr("Избранное")), (4, "cloud", tr("Хранилище")),
+                            (2, "gear", tr("Настройки")), (3, "chart", tr("Статистика"))):
             b = QPushButton("  " + text)
             b.setObjectName("navButton")
             b.setIcon(icon(ic, theme.TEXT, 18))
@@ -477,7 +482,8 @@ class MainWindow(QMainWindow):
                 "current": self.current, "cwd": b.cwd if self.current else None,
                 "snap": b.snap if self.current and b.root == self.current else None,
                 "search": self.search.text(), "maximized": self.isMaximized(),
-                "ad_dismissed": self.ad.dismissed, "msg": self.msg_label.text(), "kind": b.kind_filter}
+                "ad_dismissed": self.ad.dismissed, "msg": self.msg_label.text(), "kind": b.kind_filter,
+                "storage": (self.storage.files, self.storage._loaded_at)}
 
     def restore_ui_state(self, st: dict):
         self._restoring = True
@@ -494,6 +500,9 @@ class MainWindow(QMainWindow):
                 self.set_account(name, connected, username)
             if st["nav"] >= 0 and self.nav.button(st["nav"]):
                 self.nav.button(st["nav"]).setChecked(True)
+            if st.get("storage"):  # список хранилища — без повторного запроса в Telegram
+                self.storage.files, self.storage._loaded_at = st["storage"]
+                self.storage._render()
             self.pages.setCurrentIndex(st["page"])
             if self.pages.currentWidget() is self.stats:
                 self.stats.load()
@@ -754,6 +763,9 @@ class MainWindow(QMainWindow):
             self.pages.setCurrentWidget(self.stats)
             self.stats.load()
             return
+        if i == 4:
+            self.pages.setCurrentWidget(self.storage)
+            return
         self.pages.setCurrentIndex(0)
         self.favorites_mode = i == 1
         self.page_title.setText(tr("Избранное") if self.favorites_mode else tr("Проекты"))
@@ -841,6 +853,7 @@ class MainWindow(QMainWindow):
         self.browser.message.connect(self.show_message)
         self.browser.location_changed.connect(self._sync_folder_tree)
         self.browser.remove_requested.connect(self._forget)
+        self.browser.missing.connect(self._project_missing)
         self.content.addWidget(self.browser)
         lay.addWidget(self.content, 1)
         return page
@@ -984,11 +997,21 @@ class MainWindow(QMainWindow):
             self.browser.color = color
             self.browser.folder_icon.setPixmap(__import__("tgvc.gui.browser", fromlist=["x"]).folder_pixmap(color))
 
-    def _forget(self, path):
-        r = dialogs.question(self, tr("Убрать из списка"),
-                             tr("Убрать проект из списка? Папка на компьютере и данные в Telegram останутся."))
-        if r != QMessageBox.Yes:
-            return
+    def _project_missing(self, path: str):
+        name = project_info(path)["name"] if Path(path, DIRNAME, "config.json").is_file() else Path(path).name
+        r = dialogs.question(self, tr("Папка не найдена"),
+                             tr("Папки проекта «{name}» больше нет на компьютере — её удалили или переместили:\n{path}"
+                                "\n\nУбрать проект из списка? Данные в Telegram останутся, проект можно "
+                                "будет скачать заново.", name=name, path=path))
+        if r == QMessageBox.Yes:
+            self._forget(path, confirm=False)
+
+    def _forget(self, path, confirm: bool = True):
+        if confirm:
+            r = dialogs.question(self, tr("Убрать из списка"),
+                                 tr("Убрать проект из списка? Папка на компьютере и данные в Telegram останутся."))
+            if r != QMessageBox.Yes:
+                return
         config.forget_project(path)
         autosync.set_enabled(path, False)
         if path == self.current:
@@ -1102,6 +1125,9 @@ class MainWindow(QMainWindow):
     def handle_drop(self, paths: list[str]):
         self.raise_()
         self.activateWindow()
+        if self.pages.currentWidget() is self.storage:  # открыто «Хранилище» — файлы идут туда
+            self.storage.upload_paths(paths)
+            return
         if self.current:  # открыт проект — загружаем в текущую папку
             self._show_projects_page()
             self.browser.upload(paths)

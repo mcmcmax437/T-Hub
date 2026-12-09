@@ -12,3 +12,7 @@ class RemoteConflict(TGVCError):
 
 class MissingObject(TGVCError):
     pass
+
+
+class ProjectMissing(TGVCError):
+    """Папки проекта (или её .tgvc/config.json) больше нет: удалили или переместили."""

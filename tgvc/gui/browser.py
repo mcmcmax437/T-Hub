@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFileDialo
 
 from .. import config, sync, telemetry
 from ..i18n import plural, tr, tr_msg
+from ..errors import ProjectMissing
 from ..repo import Repo
 from . import dialogs, theme
 from .cards import CardView
@@ -78,6 +79,7 @@ class ProjectBrowser(QWidget):
     location_changed = Signal()   # открыта другая папка или изменился список файлов
     remove_requested = Signal(str)
     project_changed = Signal()
+    missing = Signal(str)         # папку открытого проекта удалили или переместили
 
     def __init__(self, worker, parent=None):
         super().__init__(parent)
@@ -320,8 +322,11 @@ class ProjectBrowser(QWidget):
     def refresh(self, label: str = ""):
         if not self.root or self._refreshing:
             return
-        self._refreshing = True
         root = self.root
+        if not (Path(root) / ".tgvc" / "config.json").is_file():
+            self._project_missing(root)
+            return
+        self._refreshing = True
 
         def ok(snap):
             self._refreshing = False
@@ -330,10 +335,23 @@ class ProjectBrowser(QWidget):
 
         def err(e):
             self._refreshing = False
-            if label:
+            if isinstance(e, ProjectMissing):
+                self._project_missing(root)
+            elif label:
                 self._error(e)
 
         self.worker.submit(lambda: browse_snapshot(root), ok, err, label)
+
+    def _project_missing(self, root: str):
+        """Папки проекта нет: не опрашивать её дальше и один раз сообщить окну (оно предложит убрать из списка)."""
+        if root != self.root:
+            return
+        self.root = None  # автообновление больше не трогает эту папку
+        self.snap = None
+        self.subtitle.setText(tr("папка не найдена"))
+        self.folders.set_items([])
+        self.files.set_items([])
+        self.missing.emit(root)
 
     def _auto_refresh(self):
         if not self.isVisible() or not self.worker.idle:

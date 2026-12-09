@@ -17,6 +17,7 @@ TAG_KEY = "#tgvc_key"
 TAG_HEAD = "#tgvc_head"
 TAG_PACK = "#tgvc_pack"
 TAG_FILE = "#tgvc_file"  # файл проекта без шифрования (обычный документ)
+TAG_STORE = "#tgvc_store"  # файл «Хранилища» (просто файл, без проекта и версий)
 
 
 @dataclass

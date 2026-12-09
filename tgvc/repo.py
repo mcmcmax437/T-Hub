@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import config
-from .errors import TGVCError
+from .errors import ProjectMissing, TGVCError
 from .merge import is_text, merge_lines
 from .objects import BLOB, COMMIT, TREE, ObjectStore, dumps
 
@@ -42,6 +42,10 @@ class Repo:
     def __init__(self, root: Path):
         self.root = Path(root).resolve()
         self.dir = self.root / DIRNAME
+        if not (self.dir / "config.json").is_file():
+            # без этой проверки ObjectStore создал бы пустую .tgvc/objects на месте удалённой папки,
+            # и «воскресший» проект без настроек появлялся бы в списке вторым, ломая просмотр
+            raise ProjectMissing(f"Папка проекта не найдена: {self.root}. Её удалили или переместили.")
         self.store = ObjectStore(self.dir / "objects")
         self.cfg = config.read_json(self.dir / "config.json", {})
         self.refs = config.read_json(self.dir / "refs.json", {"heads": {}, "remote": {}})

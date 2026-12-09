@@ -69,7 +69,7 @@ def update_config(changes: dict | None = None, remove: tuple = ()) -> dict:
 
 def known_projects() -> list[str]:
     """Локальные папки проектов, открытые в приложении."""
-    return [p for p in load_config().get("projects", []) if (Path(p) / ".tgvc").is_dir()]
+    return [p for p in load_config().get("projects", []) if (Path(p) / ".tgvc" / "config.json").is_file()]
 
 
 def remember_project(path) -> None:
