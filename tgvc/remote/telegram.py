@@ -1,6 +1,7 @@
 """Бэкенд «Избранное» Telegram через клиентский API (MTProto, Telethon)."""
 
 import io
+import os
 
 from telethon.errors import FileReferenceExpiredError
 from telethon.sync import TelegramClient
@@ -199,7 +200,13 @@ class TelegramRemote(Remote):
         for attempt in (0, 1):
             m = self._require(msg_id, refresh=attempt == 1)
             try:
-                self.client.download_media(m, file=dest, progress_callback=progress)
+                # Telethon дописывает расширение документа к пути без расширения («part1» → «part1.png»)
+                # и может выбрать другое имя — кладём файл ровно туда, куда просили
+                got = self.client.download_media(m, file=dest, progress_callback=progress)
+                if not got:
+                    raise TGVCError(f"Сообщение {msg_id} в «Избранном» не содержит файла.")
+                if os.path.abspath(got) != os.path.abspath(dest):
+                    os.replace(got, dest)
                 return
             except FileReferenceExpiredError:
                 if attempt == 1:

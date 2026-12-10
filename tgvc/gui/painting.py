@@ -223,9 +223,28 @@ def icon(name: str, color: str | None = None, size: int = 18) -> QIcon:
     elif name == "list":
         for yy in (0.28, 0.5, 0.72):
             line(0.2, yy, 0.8, yy)
+    elif name in ("layout_top", "layout_side"):  # окно из двух зон: проекты сверху / слева
+        p.drawRoundedRect(QRectF(0.16 * s, 0.2 * s, 0.68 * s, 0.6 * s), 2, 2)
+        if name == "layout_top":
+            line(0.16, 0.4, 0.84, 0.4)
+        else:
+            line(0.38, 0.2, 0.38, 0.8)
     elif name == "plus":
         line(0.5, 0.2, 0.5, 0.8)
         line(0.2, 0.5, 0.8, 0.5)
+    elif name == "pause":
+        line(0.38, 0.25, 0.38, 0.75)
+        line(0.62, 0.25, 0.62, 0.75)
+    elif name == "play":
+        path = QPainterPath()
+        path.moveTo(s * 0.34, s * 0.24)
+        path.lineTo(s * 0.76, s * 0.5)
+        path.lineTo(s * 0.34, s * 0.76)
+        path.closeSubpath()
+        p.drawPath(path)
+    elif name == "close":
+        line(0.28, 0.28, 0.72, 0.72)
+        line(0.72, 0.28, 0.28, 0.72)
     elif name == "upload":
         path = QPainterPath()
         path.moveTo(s * 0.3, s * 0.72)

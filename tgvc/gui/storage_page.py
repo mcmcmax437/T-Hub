@@ -9,16 +9,18 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, Qt, Signal
+from PySide6.QtCore import QPoint, QSize, Qt, Signal
+from PySide6.QtGui import QActionGroup
 from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
                                QToolButton, QVBoxLayout, QWidget)
 
-from .. import storage
+from .. import config, storage, telemetry
 from ..i18n import plural, tr
 from . import dialogs, theme
 from .cards import CardView
 from .common import friendly_error, human_size
-from .painting import icon
+from .browser import is_service
+from .painting import icon, kind_of
 
 REFRESH_EVERY = 30  # секунд: при возврате на страницу список перечитывается не чаще
 
@@ -31,10 +33,16 @@ def _downloads_dir() -> str:
 class StoragePage(QWidget):
     message = Signal(str)
 
-    def __init__(self, worker, parent=None):
+    def __init__(self, worker, parent=None, transfers=None):
         super().__init__(parent)
         self.setObjectName("page")
         self.worker = worker
+        from .transfers import TransferManager
+        self.transfers = transfers or TransferManager(worker, self)
+        self.transfers.finished.connect(self._transfer_finished)
+        self.transfers.failed.connect(
+            lambda t: self.message.emit(tr("Не удалось: {name} — {error}", name=t.name, error=t.error)))
+        self._uploaded = 0
         self.files: list[storage.StoredFile] = []
         self._loaded_at = 0.0
         self._loading = False
@@ -76,9 +84,31 @@ class StoragePage(QWidget):
         head.addWidget(more)
         lay.addLayout(head)
 
+        # строка сводки + вид: «глазик», фильтр по типу, сортировка — как в проектах
+        cfg = config.load_config()
+        self.show_service = bool(cfg.get("storage_show_service", False))
+        self.kind_filter = "all"
+        self.sort_key = cfg.get("storage_sort", "modified")
+        self.sort_desc = bool(cfg.get("storage_sort_desc", True))  # по умолчанию — новые сверху
+        bar = QHBoxLayout()
+        bar.setSpacing(4)
         self.summary = QLabel()
         self.summary.setObjectName("muted")
-        lay.addWidget(self.summary)
+        bar.addWidget(self.summary)
+        bar.addStretch(1)
+        self.btn_service = self._chip("eye", self._toggle_service)
+        self.btn_service.setCheckable(True)
+        self.btn_filter = self._chip("filter", None)
+        self.btn_filter.setPopupMode(QToolButton.InstantPopup)
+        self.btn_filter.setToolTip(tr("Показывать только файлы выбранного типа"))
+        self.btn_sort = self._chip("sort", None)
+        self.btn_sort.setPopupMode(QToolButton.InstantPopup)
+        self.btn_sort.setToolTip(tr("Порядок файлов"))
+        for b in (self.btn_service, self.btn_filter, self.btn_sort):
+            bar.addWidget(b)
+        lay.addLayout(bar)
+        self._update_service_button()
+        self._build_view_menus()
 
         self.view = CardView(auto_height=False)
         self.view.doubleClicked.connect(lambda idx: self.open_file(self.view.item_at(idx)["file"]))
@@ -123,9 +153,127 @@ class StoragePage(QWidget):
 
         self.worker.submit(fn, ok, err, tr("Чтение хранилища…") if force else "")
 
+    # ---- вид: служебные файлы, фильтр, сортировка -------------------------------------------
+
+    FILTERS = (("all", "Все файлы"), ("image", "Изображения"), ("video", "Видео"), ("audio", "Аудио"),
+               ("doc", "Документы"), ("code", "Код"), ("archive", "Архивы"))
+    SORTS = (("name", "По имени"), ("modified", "По дате загрузки"), ("size", "По размеру"), ("type", "По типу"))
+
+    def _chip(self, ic: str, fn) -> QToolButton:
+        b = QToolButton()
+        b.setObjectName("viewChip")
+        b.setIcon(icon(ic, theme.TEXT, 18))
+        b.setIconSize(QSize(18, 18))
+        if fn:
+            b.clicked.connect(fn)
+        return b
+
+    def _build_view_menus(self):
+        m = QMenu(self.btn_filter)
+        g = QActionGroup(m)
+        for key, text in self.FILTERS:
+            a = m.addAction(tr(text), lambda k=key: self._set_kind_filter(k))
+            a.setCheckable(True)
+            a.setChecked(key == self.kind_filter)
+            g.addAction(a)
+        self.btn_filter.setMenu(m)
+        m = QMenu(self.btn_sort)
+        g = QActionGroup(m)
+        for key, text in self.SORTS:
+            a = m.addAction(tr(text), lambda k=key: self._set_sort(k, None))
+            a.setCheckable(True)
+            a.setChecked(key == self.sort_key)
+            g.addAction(a)
+        m.addSeparator()
+        g2 = QActionGroup(m)
+        for desc, text in ((False, "По возрастанию"), (True, "По убыванию")):
+            a = m.addAction(tr(text), lambda d=desc: self._set_sort(None, d))
+            a.setCheckable(True)
+            a.setChecked(desc == self.sort_desc)
+            g2.addAction(a)
+        self.btn_sort.setMenu(m)
+        self._update_view_buttons()
+
+    def _update_view_buttons(self, shown: int | None = None, total: int | None = None):
+        text = " " + tr(dict(self.FILTERS)[self.kind_filter])
+        if self.kind_filter != "all" and shown is not None:
+            text += f"  {shown}/{total}"
+        self.btn_filter.setText(text)
+        self.btn_filter.setProperty("active", self.kind_filter != "all")
+        self.btn_filter.style().unpolish(self.btn_filter)
+        self.btn_filter.style().polish(self.btn_filter)
+        self.btn_sort.setText(" " + tr(dict(self.SORTS)[self.sort_key]) + (" ↓" if self.sort_desc else " ↑"))
+        for b in (self.btn_filter, self.btn_sort):
+            b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+
+    def _update_service_button(self):
+        on = self.show_service
+        self.btn_service.setChecked(on)
+        self.btn_service.setIcon(icon("eye" if on else "eye_off", theme.TEXT, 18))
+        self.btn_service.setProperty("active", on)
+        self.btn_service.style().unpolish(self.btn_service)
+        self.btn_service.style().polish(self.btn_service)
+        self.btn_service.setToolTip(
+            tr("Служебные и скрытые файлы показаны (.env, .gitignore, desktop.ini…). Нажмите, чтобы скрыть.")
+            if on else
+            tr("Служебные и скрытые файлы скрыты (.env, .gitignore, desktop.ini…). Нажмите, чтобы показать."))
+
+    def _toggle_service(self):
+        self.show_service = not self.show_service
+        cfg = config.load_config()
+        cfg["storage_show_service"] = self.show_service
+        config.save_config(cfg)
+        telemetry.track("storage_service_files", shown=self.show_service)
+        self._update_service_button()
+        self._render()
+
+    def _set_kind_filter(self, key: str):
+        self.kind_filter = key
+        telemetry.track("storage_filter", kind=key)
+        self._render()
+
+    def _set_sort(self, key: str | None, desc: bool | None):
+        if key is not None:
+            if key == self.sort_key and desc is None:
+                desc = not self.sort_desc  # повторный выбор — сменить направление
+            self.sort_key = key
+            if key in ("modified", "size") and desc is None and not self.sort_desc:
+                desc = True  # новые и крупные — сверху
+        if desc is not None:
+            self.sort_desc = desc
+        telemetry.track("storage_sort", key=self.sort_key, desc=self.sort_desc)
+        cfg = config.load_config()
+        cfg.update(storage_sort=self.sort_key, storage_sort_desc=self.sort_desc)
+        config.save_config(cfg)
+        self._build_view_menus()
+        self._render()
+
+    def _visible(self, f) -> bool:
+        name = f.name or ""
+        if not self.show_service and f.readable and name and is_service(name):
+            return False
+        return self.kind_filter == "all" or kind_of(name) == self.kind_filter
+
+    def _sorted(self, files: list) -> list:
+        k = self.sort_key
+        name = lambda f: (f.name or f.sid or "").lower()
+        if k == "modified":
+            key = lambda f: (f.uploaded or 0, name(f))
+        elif k == "size":
+            key = lambda f: (f.size or 0, name(f))
+        elif k == "type":
+            key = lambda f: (kind_of(f.name or ""), name(f).rsplit(".", 1)[-1] if "." in name(f) else "", name(f))
+        else:
+            key = name
+        return sorted(files, key=key, reverse=self.sort_desc)
+
     def _render(self):
         q = self.search.text().strip().lower()
-        shown = [f for f in self.files if not q or q in (f.name or "").lower()]
+        found = [f for f in self.files if not q or q in (f.name or "").lower()]
+        base = [f for f in found if self.show_service or not (f.readable and f.name and is_service(f.name))]
+        shown = self._sorted([f for f in base if self._visible(f)])
+        self._update_view_buttons(len(shown), len(base))
+        hidden_service = len(found) - len(base)
         items = []
         for f in shown:
             cached = storage.cached(f) if f.complete and f.readable else None
@@ -149,6 +297,11 @@ class StoragePage(QWidget):
             self.empty.setText(tr("Здесь пока пусто.\n\nЗагрузите файлы кнопкой «Загрузить файлы» или перетащите "
                                   "их в окно — они сохранятся в вашем «Избранном» Telegram и будут доступны "
                                   "в {app} на любом вашем компьютере.", app="T-Hub"))
+        elif self.kind_filter != "all" and base:
+            self.empty.setText(tr("В хранилище нет таких файлов ({kind}).",
+                                  kind=tr(dict(self.FILTERS)[self.kind_filter]).lower()))
+        elif hidden_service and not base:
+            self.empty.setText(tr("Здесь только служебные и скрытые файлы — нажмите на «глазик», чтобы их показать."))
         else:
             self.empty.setText(tr("Ничего не найдено."))
         if not self._loading or self.files:
@@ -163,44 +316,35 @@ class StoragePage(QWidget):
         if paths:
             self.upload_paths(paths)
 
+    def drop_area(self) -> QWidget:
+        """Куда можно бросить файлы: список файлов (или надпись «пусто» на его месте)."""
+        return self.view if self.view.isVisible() else self.empty
+
     def upload_paths(self, paths: list[str]):
         files = [p for p in paths if Path(p).is_file()]
         skipped = len(paths) - len(files)
         if not files:
             dialogs.information(self, tr("Хранилище"), tr("Папки в хранилище не загружаются — выберите сами файлы."))
             return
-        total = len(files)
-        bridge = self.worker.bridge
+        self.transfers.add_uploads(files)  # по одному, с паузой и отменой — очередь внизу слева
+        msg = tr("В очереди на загрузку: {n}", n=plural(len(files), "файл|файла|файлов"))
+        if skipped:
+            msg += "  ·  " + tr("папки пропущены: {n}", n=skipped)
+        self.message.emit(msg)
 
-        def fn():
-            r, c = self.worker.remote_and_key()
-            for i, p in enumerate(files, 1):
-                label = tr("Загрузка {name}", name=Path(p).name) + (f" ({i}/{total})" if total > 1 else "")
-                storage.upload(r, c, p, lambda cur, tot, label=label: bridge.progress.emit(label, cur, tot))
-            return total
-
-        def ok(n):
-            msg = tr("Загружено в хранилище: {n}", n=plural(n, "файл|файла|файлов"))
-            if skipped:
-                msg += "  ·  " + tr("папки пропущены: {n}", n=skipped)
-            self.message.emit(msg)
+    def _transfer_finished(self, t):
+        if t.kind != "up":
+            return
+        self._uploaded += 1
+        if not any(x.kind == "up" and x.state in ("queued", "active") for x in self.transfers.items):
+            self.message.emit(tr("Загружено в хранилище: {n}", n=plural(self._uploaded, "файл|файла|файлов")))
+            self._uploaded = 0
             self.refresh(force=True)
 
-        def err(e):
-            dialogs.warning(self, tr("Ошибка"), friendly_error(e))
-            self.refresh(force=True)  # часть файлов могла успеть загрузиться
-
-        self.worker.submit(fn, ok, err, tr("Загрузка в хранилище…"))
-
-    def _download(self, f: storage.StoredFile, dest: Path, then):
-        bridge = self.worker.bridge
-        label = tr("Скачивание {name}", name=f.name)
-
-        def fn():
-            r, c = self.worker.remote_and_key()
-            return storage.download(r, c, f, dest, lambda cur, tot: bridge.progress.emit(label, cur, tot))
-
-        self.worker.submit(fn, then, lambda e: dialogs.warning(self, tr("Ошибка"), friendly_error(e)), label)
+    def _download(self, f: storage.StoredFile, dest: Path, then, purpose: str):
+        t, new = self.transfers.add_download(f, str(dest), purpose, then)
+        if not new:  # двойной щелчок или повторное «Скачать» — второй раз файл не качается
+            self.message.emit(tr("«{name}» уже в очереди скачивания — её видно внизу слева.", name=f.name))
 
     def open_file(self, f: storage.StoredFile):
         """Скачать во временную папку приложения (один раз) и открыть программой по умолчанию."""
@@ -215,7 +359,7 @@ class StoragePage(QWidget):
             self._render()  # появится превью картинки
             os.startfile(p)
 
-        self._download(f, storage.cache_path(f), done)
+        self._download(f, storage.cache_path(f), done, "open")
 
     def save_file(self, f: storage.StoredFile):
         if not self._usable(f):
@@ -223,7 +367,7 @@ class StoragePage(QWidget):
         dest, _ = QFileDialog.getSaveFileName(self, tr("Сохранить файл"), str(Path(_downloads_dir()) / f.name))
         if not dest:
             return
-        self._download(f, Path(dest), lambda p: self.message.emit(tr("Файл сохранён: {path}", path=p)))
+        self._download(f, Path(dest), lambda p: self.message.emit(tr("Файл сохранён: {path}", path=p)), "save")
 
     def delete_file(self, f: storage.StoredFile):
         name = f.name if f.readable else tr("Зашифрованный файл")

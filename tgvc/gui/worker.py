@@ -99,7 +99,8 @@ class Worker:
                 self.bridge.done.emit((on_ok, on_err), result, None)
             except Exception as e:  # noqa: BLE001 — показываем пользователю
                 from .. import applog
-                applog.exception(e, label or getattr(fn, "__name__", "operation"))
+                if not getattr(e, "quiet", False):  # пауза/отмена из очереди — не ошибка
+                    applog.exception(e, label or getattr(fn, "__name__", "operation"))
                 if not getattr(e, "__module__", "").startswith("tgvc"):
                     # сетевые сбои: следующее обращение переподключится
                     if "connect" in str(e).lower() or isinstance(e, (ConnectionError, OSError)):

@@ -88,7 +88,7 @@ class PressEffects(QObject):
 
 
 class DropOverlay(QWidget):
-    """Полупрозрачная подложка с рамкой и подсказкой, пока над окном перетаскивают файлы."""
+    """Полупрозрачная подложка с рамкой и подсказкой над зоной, куда можно бросить файлы."""
 
     def __init__(self, parent: QWidget):
         super().__init__(parent)
@@ -97,9 +97,10 @@ class DropOverlay(QWidget):
         self.subtitle = ""
         self.hide()
 
-    def show_text(self, title: str, subtitle: str):
+    def show_text(self, title: str, subtitle: str, rect=None):
+        """rect — зона в координатах родителя (по умолчанию весь родитель)."""
         self.title, self.subtitle = title, subtitle
-        self.setGeometry(self.parentWidget().rect())
+        self.setGeometry(rect if rect is not None else self.parentWidget().rect())
         self.raise_()
         self.show()
         self.update()
@@ -111,13 +112,36 @@ class DropOverlay(QWidget):
         bg = QColor(theme.BG)
         bg.setAlpha(225)
         p.fillRect(self.rect(), bg)
-        r = QRectF(self.rect()).adjusted(18, 18, -18, -18)
+        r = QRectF(self.rect()).adjusted(10, 10, -10, -10)
         tint = QColor(theme.ACCENT)
         tint.setAlpha(22)
         p.setBrush(tint)
         p.setPen(QPen(QColor(theme.ACCENT), 2, Qt.DashLine))
         p.drawRoundedRect(r, 16, 16)
         c = r.center()
+        if r.height() < 240:  # низкая зона (полоса карточек проектов): значок и текст в одну строку
+            f = p.font()
+            f.setPointSizeF(13)
+            f.setBold(True)
+            p.setFont(f)
+            title_w = p.fontMetrics().horizontalAdvance(self.title)
+            f2 = p.font()
+            f2.setPointSizeF(10)
+            f2.setBold(False)
+            p.setFont(f2)
+            sub_w = min(p.fontMetrics().horizontalAdvance(self.subtitle), int(r.width()) - 120)
+            text_w = max(title_w, sub_w)
+            x = c.x() - (40 + text_w) / 2
+            p.drawPixmap(int(x), int(c.y() - 16), icon("upload", theme.ACCENT, 32).pixmap(32, 32))
+            p.setFont(f)
+            p.setPen(QColor(theme.STRONG))
+            p.drawText(QRectF(x + 44, c.y() - 26, text_w + 4, 26), Qt.AlignLeft | Qt.AlignVCenter, self.title)
+            p.setFont(f2)
+            p.setPen(QColor(theme.MUTED))
+            p.drawText(QRectF(x + 44, c.y(), sub_w + 4, 24), Qt.AlignLeft | Qt.AlignVCenter,
+                       p.fontMetrics().elidedText(self.subtitle, Qt.ElideRight, sub_w))
+            p.end()
+            return
         p.drawPixmap(int(c.x() - 28), int(c.y() - 78), icon("upload", theme.ACCENT, 56).pixmap(56, 56))
         f = p.font()
         f.setPointSizeF(16)

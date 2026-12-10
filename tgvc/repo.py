@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import config
-from .errors import ProjectMissing, TGVCError
+from .errors import DirtyWorktree, ProjectMissing, TGVCError
 from .merge import is_text, merge_lines
 from .objects import BLOB, COMMIT, TREE, ObjectStore, dumps
 
@@ -514,9 +514,11 @@ class Repo:
         """Сливает коммит theirs в текущую ветку. Возвращает (описание, конфликты)."""
         if self.cfg.get("merge_head"):
             raise TGVCError("Предыдущее слияние не завершено: разрешите конфликты и сделайте commit.")
-        if not self.status().clean:
-            raise TGVCError("Есть незафиксированные изменения. Сначала сделайте commit.")
         ours = self.head()
+        if ours is not None and (ours == theirs or self.is_ancestor(theirs, ours)):
+            return "Уже актуально.", []  # сливать нечего — несохранённые правки в папке не мешают
+        if not self.status().clean:
+            raise DirtyWorktree("Есть незафиксированные изменения. Сначала сделайте commit.")
         if ours is None:
             self.set_head(theirs)
             self._apply({}, self.head_flat())

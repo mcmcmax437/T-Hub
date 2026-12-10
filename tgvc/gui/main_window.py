@@ -7,16 +7,17 @@ import shutil
 import zlib
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QObject, QRectF, QSettings, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QKeySequence, QPalette, QPixmap, QShortcut
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QRectF, QSettings, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QKeySequence, QPainter, QPalette, QPixmap, QShortcut
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFileDialog, QFrame, QHBoxLayout,
                                QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressBar,
-                               QPushButton, QStackedWidget, QToolButton, QTreeWidget, QTreeWidgetItem,
+                               QPushButton, QSplitter, QSplitterHandle, QStackedWidget, QToolButton, QTreeWidget,
+                               QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
 from .. import __version__, config, sync, telemetry
 from .. import admin as admin_access
-from ..i18n import tr, tr_msg
+from ..i18n import plural, tr, tr_msg
 from ..repo import DIRNAME, Repo
 from . import dialogs, theme
 from .browser import ProjectBrowser, files_word, folders_word
@@ -24,6 +25,8 @@ from .settings_page import SettingsPage, default_projects_dir
 from .cards import CardView
 from .common import APP_NAME, friendly_error
 from .effects import DropOverlay
+from .panes import PaneSplitter
+from .transfers import TransferManager, TransfersPopup
 from .upload_queue import UploadQueuePopup, summary
 from .ads import AdBanner, ProDialog, run_bg
 from .. import monetization
@@ -74,29 +77,49 @@ def project_mtime(path: str) -> float:
         return 0.0
 
 
-def startup_sync(worker) -> list[str]:
-    """Скачивает новые версии проектов, если это безопасно: ветка выбрана, изменений нет, перемотка вперёд."""
+def startup_check(worker) -> list[dict]:
+    """При запуске: только проверить Telegram (описания версий, файлы в папках не меняются).
+    Возвращает проекты, где есть новые версии с других компьютеров, — скачивать спросим у пользователя."""
+    from .changes_panel import incoming_outgoing
     r, c = worker.remote_and_key()
     quiet = lambda *_: None
-    updated = []
+    found = []
     for path in config.known_projects():
         try:
             repo = Repo(Path(path))
-            if not repo.cfg.get("head_msg") or not repo.branch or repo.cfg.get("merge_head"):
+            if not repo.cfg.get("head_msg") or not repo.branch:
                 continue
             rp = sync.fetch(repo, r, c, log=quiet)
             if rp is None:
                 continue
             tip, head = rp.head["refs"].get(repo.branch), repo.head()
-            if not tip or tip == head or (head and not repo.is_ancestor(head, tip)):
+            incoming, _out = incoming_outgoing(repo, head, tip)
+            if not incoming:
                 continue
-            if not repo.status().clean:
-                continue
-            repo.merge(tip, f"telegram/{repo.branch}")
-            updated.append(repo.cfg.get("name", Path(path).name))
+            found.append({"path": path, "name": repo.cfg.get("name", Path(path).name), "count": len(incoming),
+                          "fast": not repo.cfg.get("merge_head") and (not head or repo.is_ancestor(head, tip))})
         except Exception:  # noqa: BLE001 — один сбойный проект не мешает остальным
             continue
-    return updated
+    return found
+
+
+def download_updates(worker, projects: list[dict]) -> tuple[list[str], list[str]]:
+    """Скачать новые версии в папки проектов — только там, где это безопасно (нет несохранённых правок,
+    не нужно сливать). Возвращает (обновлённые, требующие внимания)."""
+    r, c = worker.remote_and_key()
+    done, later = [], []
+    for p in projects:
+        try:
+            repo = Repo(Path(p["path"]))
+            tip = repo.refs["remote"].get(repo.branch) if repo.branch else None
+            if not tip or not p["fast"] or not repo.status().clean:
+                later.append(p["name"])
+                continue
+            repo.merge(tip, f"telegram/{repo.branch}")
+            done.append(p["name"])
+        except Exception:  # noqa: BLE001
+            later.append(p["name"])
+    return done, later
 
 
 def dropped_paths(mime) -> list[str]:
@@ -152,7 +175,11 @@ class FolderTree(QTreeWidget):
 
 
 class DropFilter(QObject):
-    """Ловит перетаскивание файлов над любым местом главного окна (включая поля ввода и списки)."""
+    """Ловит перетаскивание файлов над главным окном (включая поля ввода и списки).
+
+    Бросить можно только в зону файлов текущей страницы (MainWindow.drop_area): там видна подложка,
+    над остальным окном (боковая панель, заголовок) курсор показывает «нельзя».
+    """
 
     def __init__(self, win):
         super().__init__(win)
@@ -174,15 +201,26 @@ class DropFilter(QObject):
         paths = dropped_paths(ev.mimeData())
         if not paths:
             return False
-        ev.setDropAction(Qt.CopyAction)
-        ev.accept()
+        zone = self.win.drop_zone(obj.mapToGlobal(ev.position().toPoint()))
+        inside = zone is not None
         if t == QEvent.DragEnter:
-            self._hide.stop()
-            self.win.show_drop_overlay()
-        elif t == QEvent.Drop:
+            ev.setDropAction(Qt.CopyAction)
+            ev.accept()  # принять вход всегда — иначе не придут движения, когда курсор дойдёт до зоны
+        elif inside:
+            ev.setDropAction(Qt.CopyAction)
+            ev.accept()
+        else:
+            ev.ignore()
+        if t == QEvent.Drop:
             self._hide.stop()
             self.win.drop_overlay.hide()
-            QTimer.singleShot(0, lambda: self.win.handle_drop(paths))
+            if inside:
+                QTimer.singleShot(0, lambda: self.win.handle_drop(paths, zone[1]))
+        elif inside:
+            self._hide.stop()
+            self.win.show_drop_overlay(zone)
+        else:
+            self._hide.start()
         return True
 
 
@@ -260,11 +298,16 @@ class MainWindow(QMainWindow):
         self.stats = StatsPage()  # только для аккаунта администратора
         self.stats.access_lost.connect(self._admin_changed)
         self.pages.addWidget(self.stats)
-        self.storage = StoragePage(self.worker)
+        # загрузки и скачивания «Хранилища» — общая очередь с паузой и отменой (панель по клику внизу слева)
+        self.transfers = TransferManager(self.worker, self)
+        self.transfers.changed.connect(self._refresh_corner)
+        self._transfers_popup = None
+        self.storage = StoragePage(self.worker, transfers=self.transfers)
         self.storage.message.connect(self.show_message)
         self.pages.addWidget(self.storage)
         root.addWidget(self.pages, 1)
         self.drop_overlay = DropOverlay(central)
+        self._drop_widget = None  # над какой зоной сейчас подложка
         self._sync_folder_tree()
 
     # ---- боковая панель ------------------------------------------------------------------
@@ -550,15 +593,44 @@ class MainWindow(QMainWindow):
             self.refresh_cloud()
             if not self._startup_synced and config.load_config().get("sync_on_startup", True):
                 self._startup_synced = True
-                self.worker.submit(lambda: startup_sync(self.worker), self._on_startup_sync, lambda e: None,
+                self.worker.submit(lambda: startup_check(self.worker), self._on_startup_sync, lambda e: None,
                                    tr("Проверка обновлений в Telegram…"))
 
-    def _on_startup_sync(self, updated: list[str]):
-        if updated:
-            self.show_message(tr("Обновлено из Telegram: {names}", names=", ".join(updated)))
+    def _on_startup_sync(self, found: list[dict]):
+        """Нашлись новые версии — показать, где именно, и скачать только с согласия."""
+        if self.current:
+            self.browser.refresh()  # панель справа покажет новые версии открытого проекта
+        if not found:
+            return
+        lines = "\n".join(f"• {p['name']} — {plural(p['count'], 'версия|версии|версий')}" for p in found[:10])
+        if len(found) > 10:
+            lines += "\n" + tr("…и ещё {n}", n=len(found) - 10)
+        r = dialogs.question(
+            self, tr("Новые версии в Telegram"),
+            tr("С других компьютеров пришли новые версии проектов:") + "\n\n" + lines + "\n\n"
+            + tr("Скачать их в папки проектов на этом компьютере?"),
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+        if r != QMessageBox.Yes:
+            self.show_message(tr("Новые версии не скачаны — их можно скачать в панели справа у каждого проекта."),
+                              15000)
+            return
+
+        def ok(res):
+            done, later = res
+            parts = []
+            if done:
+                parts.append(tr("Обновлено из Telegram: {names}", names=", ".join(done)))
+            if later:
+                parts.append(tr("Нужно ваше участие (несохранённые изменения или слияние): {names} — откройте "
+                                "проект и нажмите «Скачать изменения» в панели справа.", names=", ".join(later)))
+            self.show_message("  ·  ".join(parts), 20000)
             if self.current:
                 self.browser.refresh()
             self.reload_projects()
+
+        self.worker.submit(lambda: download_updates(self.worker, found), ok,
+                           lambda e: dialogs.warning(self, tr("Ошибка"), friendly_error(e)),
+                           tr("Скачивание новых версий…"))
 
     def reconnect(self):
         def fn():
@@ -610,21 +682,44 @@ class MainWindow(QMainWindow):
         if status is not None and status["done"] >= status["total"]:
             status = None
         self._queue = status
-        clickable = status is not None
-        self.upload_box.setProperty("clickable", clickable)
-        self.upload_box.setCursor(Qt.PointingHandCursor if clickable else Qt.ArrowCursor)
-        self.upload_box.setToolTip(tr("Показать оставшиеся файлы") if clickable else "")
-        self.upload_box.style().unpolish(self.upload_box)
-        self.upload_box.style().polish(self.upload_box)
-        if status is None:
-            self.queue_label.hide()
-        else:
-            self.queue_label.setText(summary(status) + "  ›")
-            self.queue_label.show()
+        self._refresh_corner()
         if self._queue_popup is not None and self._queue_popup.isVisible():
             self._queue_popup.set_status(status)
 
+    def _refresh_corner(self):
+        """Блок внизу слева: строки очередей (отправка проекта, «Хранилище»); по щелчку — их список."""
+        lines = []
+        if self._queue is not None:
+            lines.append(summary(self._queue))
+        if self.transfers.has_open():
+            lines.append(self.transfers.summary())
+        clickable = bool(lines)
+        self.upload_box.setProperty("clickable", clickable)
+        self.upload_box.setCursor(Qt.PointingHandCursor if clickable else Qt.ArrowCursor)
+        self.upload_box.setToolTip(tr("Показать очередь: пауза, продолжение, отмена") if clickable else "")
+        self.upload_box.style().unpolish(self.upload_box)
+        self.upload_box.style().polish(self.upload_box)
+        if lines:
+            self.queue_label.setText("\n".join(lines) + "  ›")
+            self.queue_label.show()
+        else:
+            self.queue_label.hide()
+        if self._transfers_popup is not None and self._transfers_popup.isVisible():
+            self._transfers_popup.set_push(self._queue)
+
     def _show_queue(self):
+        if self.transfers.items or self._queue is None:  # загрузки «Хранилища» (и строка отправки проекта)
+            if not self.transfers.items and self._queue is None:
+                return
+            if self._transfers_popup is None:
+                self._transfers_popup = TransfersPopup(self, self.transfers)
+                self._transfers_popup.push_details.connect(self._show_push_queue)
+            self._transfers_popup.set_push(self._queue)
+            self._transfers_popup.show_above(self.upload_box)
+            return
+        self._show_push_queue()
+
+    def _show_push_queue(self):
         if self._queue is None:
             return
         if self._queue_popup is None:
@@ -645,7 +740,7 @@ class MainWindow(QMainWindow):
             self._tree_key = None
             return
         dirs: dict[str, int] = {}
-        for f in snap["files"]:
+        for f in b._visible_files():  # служебные папки скрыты вместе с «глазиком»
             parts = f.split("/")[:-1]
             for i in range(1, len(parts) + 1):
                 d = "/".join(parts[:i])
@@ -660,7 +755,7 @@ class MainWindow(QMainWindow):
             root = QTreeWidgetItem([snap["name"]])
             root.setData(0, Qt.UserRole, "")
             root.setIcon(0, ic)
-            root.setToolTip(0, files_word(len(snap["files"])))
+            root.setToolTip(0, files_word(len(b._visible_files())))
             self.folder_tree.addTopLevelItem(root)
             items = {"": root}
             for d in sorted(dirs, key=lambda x: [p.lower() for p in x.split("/")]):
@@ -816,21 +911,48 @@ class MainWindow(QMainWindow):
         m = QMenu(more)
         m.addAction(tr("Открыть существующий проект…"), self.open_existing)
         m.addAction(tr("Обновить список из Telegram"), self.refresh_cloud)
+        m.addSeparator()
+        self.layout_actions = {}
+        for key, text in (("top", "Проекты сверху"), ("side", "Проекты слева")):
+            a = m.addAction(icon("layout_" + key, theme.TEXT, 16), tr(text), lambda k=key: self.set_projects_layout(k))
+            a.setCheckable(True)
+            self.layout_actions[key] = a
+        m.addAction(tr("Сбросить размеры зон"), self.reset_projects_split)
         more.setMenu(m)
+        self.btn_layout = QToolButton()
+        self.btn_layout.setObjectName("flat")
+        self.btn_layout.clicked.connect(
+            lambda: self.set_projects_layout("side" if self.projects_layout == "top" else "top"))
+        head.insertWidget(head.count() - 2, self.btn_layout)  # перед «Новый проект»
+        head.insertSpacing(head.count() - 2, 4)
         head.addWidget(more)
         lay.addLayout(head)
 
-        self.projects = CardView(auto_height=False, horizontal=True)
-        self.projects.setFixedHeight(158)
+        # зона проектов и зона открытого проекта; линию между ними можно тянуть,
+        # а сами зоны ставить друг над другом или рядом — выбор и размеры запоминаются
+        self.projects_pane = QWidget()
+        pl = QVBoxLayout(self.projects_pane)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(0)
+        self.projects = CardView(auto_height=False)
+        self.projects.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.projects.clicked.connect(self._project_clicked)
         self.projects.delegate.menu_requested.connect(self._project_menu)
         self.projects.delegate.sync_toggled.connect(
             lambda idx: self._toggle_autosync(idx.data(Qt.UserRole + 1)["path"]))
-        lay.addWidget(self.projects)
+        pl.addWidget(self.projects, 1)
         self.no_projects = _label("", "muted")
+        self.no_projects.setWordWrap(True)
+        self.no_projects.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         self.no_projects.hide()
-        lay.addWidget(self.no_projects)
-        lay.addWidget(_sep())
+        pl.addWidget(self.no_projects, 1)
+        self.proj_split = PaneSplitter(Qt.Vertical)
+        self.proj_split.addWidget(self.projects_pane)
+        self._split_save = QTimer(self)
+        self._split_save.setSingleShot(True)
+        self._split_save.setInterval(400)
+        self._split_save.timeout.connect(self._save_projects_split)
+        self.proj_split.splitterMoved.connect(lambda *_: self._split_save.start())
 
         self.content = QStackedWidget()
         empty = QWidget()
@@ -855,8 +977,77 @@ class MainWindow(QMainWindow):
         self.browser.remove_requested.connect(self._forget)
         self.browser.missing.connect(self._project_missing)
         self.content.addWidget(self.browser)
-        lay.addWidget(self.content, 1)
+        self.proj_split.addWidget(self.content)
+        self.proj_split.setStretchFactor(0, 0)
+        self.proj_split.setStretchFactor(1, 1)
+        lay.addWidget(self.proj_split, 1)
+        self.projects_layout = None
+        self.set_projects_layout(config.load_config().get("projects_layout", "top"), save=False)
         return page
+
+    # ---- расположение зон «Проекты» / открытый проект ---------------------------------------
+
+    SPLIT_DEFAULT = {"top": 176, "side": 300}   # размер зоны проектов по умолчанию, px
+    SPLIT_MIN = {"top": 110, "side": 220}
+
+    def set_projects_layout(self, key: str, save: bool = True):
+        key = key if key in ("top", "side") else "top"
+        if key == self.projects_layout:
+            return
+        if self.projects_layout is not None:
+            self._save_projects_split()
+        self.projects_layout = key
+        top = key == "top"
+        self.proj_split.setOrientation(Qt.Vertical if top else Qt.Horizontal)
+        for w in (self.projects_pane,):
+            w.setMinimumSize(0, 0)
+        if top:
+            self.projects_pane.setMinimumHeight(self.SPLIT_MIN["top"])
+            self.content.setMinimumSize(0, 220)
+        else:
+            self.projects_pane.setMinimumWidth(self.SPLIT_MIN["side"])
+            self.content.setMinimumSize(600, 0)  # шапка проекта значками помещается от ~600 px
+        for k, a in self.layout_actions.items():
+            a.setChecked(k == key)
+        other = "side" if top else "top"
+        self.btn_layout.setIcon(icon("layout_" + other, theme.TEXT, 18))
+        self.btn_layout.setToolTip(tr("Проекты слева") if top else tr("Проекты сверху"))
+        size = config.load_config().get("projects_split", {}).get(key, self.SPLIT_DEFAULT[key])
+        self._apply_split(size)
+        if save:
+            cfg = config.load_config()
+            cfg["projects_layout"] = key
+            config.save_config(cfg)
+            telemetry.track("projects_layout", layout=key)
+
+    def _apply_split(self, size: int):
+        total = sum(self.proj_split.sizes()) or (900 if self.projects_layout == "top" else 1200)
+        size = max(self.SPLIT_MIN[self.projects_layout], int(size))
+        self.proj_split.setSizes([size, max(1, total - size)])
+        self._pending_split = size  # окно ещё не показано — применить, когда появятся настоящие размеры
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        if getattr(self, "_pending_split", None):
+            size, self._pending_split = self._pending_split, None
+            QTimer.singleShot(0, lambda: self.proj_split.setSizes(
+                [size, max(1, sum(self.proj_split.sizes()) - size)]))
+
+    def _save_projects_split(self):
+        if not self.projects_layout or not self.proj_split.isVisible():
+            return
+        cfg = config.load_config()
+        sizes = dict(cfg.get("projects_split", {}))
+        sizes[self.projects_layout] = self.proj_split.sizes()[0]
+        cfg["projects_split"] = sizes
+        config.save_config(cfg)
+
+    def reset_projects_split(self):
+        cfg = config.load_config()
+        cfg.pop("projects_split", None)
+        config.save_config(cfg)
+        self.proj_split.setSizes([self.SPLIT_DEFAULT[self.projects_layout],
+                                  max(1, sum(self.proj_split.sizes()) - self.SPLIT_DEFAULT[self.projects_layout])])
 
     def reload_projects(self):
         cfg = config.load_config()
@@ -1101,37 +1292,87 @@ class MainWindow(QMainWindow):
 
     # ---- перетаскивание файлов ----------------------------------------------------------------
 
-    def show_drop_overlay(self):
-        if self.current:
+    def drop_zones(self) -> list[tuple[QWidget, str]]:
+        """Зоны, куда можно бросить файлы на текущей странице, и что с ними будет:
+        storage — в «Хранилище», project — в открытый проект, new — новый проект (или в существующий)."""
+        page = self.pages.currentWidget()
+        if page is self.storage:
+            return [(self.storage.drop_area(), "storage")]
+        if page is self.pages.widget(0):
+            strip = self.projects_pane
+            if self.current and self.content.currentWidget() is self.browser:
+                return [(strip, "new"), (self.browser.scroll, "project")]
+            return [(strip, "new"), (self.content, "new")]
+        return [(self.pages, "project" if self.current else "new")]  # «Настройки» и т. п.
+
+    def drop_area(self) -> QWidget:
+        """Главная зона страницы (для открытого проекта — его файлы)."""
+        return self.drop_zones()[-1][0]
+
+    def drop_zone(self, global_pos):
+        """(виджет, вид) зоны под курсором или None — тогда бросить нельзя."""
+        for w, kind in self.drop_zones():
+            if w.isVisible() and w.rect().contains(w.mapFromGlobal(global_pos)):
+                return w, kind
+        return None
+
+    def in_drop_area(self, global_pos) -> bool:
+        return self.drop_zone(global_pos) is not None
+
+    def _zone_rect(self, w: QWidget) -> QRect:
+        return QRect(w.mapTo(self.centralWidget(), QPoint(0, 0)), w.size())
+
+    def _drop_rect(self):
+        return self._zone_rect(self._drop_widget or self.drop_area())
+
+    def show_drop_overlay(self, zone=None):
+        w, kind = zone or self.drop_zones()[-1]
+        if self.drop_overlay.isVisible() and self._drop_widget is w:
+            return
+        self._drop_widget = w
+        rect = self._zone_rect(w)
+        if kind == "storage":
+            self.drop_overlay.show_text(
+                tr("Отпустите, чтобы загрузить в хранилище"),
+                tr("Файлы сохранятся в вашем «Избранном» Telegram и будут доступны в T-Hub на любом вашем "
+                   "компьютере."), rect)
+        elif kind == "project":
             self.drop_overlay.show_text(
                 tr("Отпустите, чтобы загрузить"),
                 tr("Копии файлов попадут в «{place}» и сохранятся как новая версия. "
-                   "Дальше T-Hub отслеживает именно эти копии.", place=self.browser.drop_target()))
+                   "Дальше T-Hub отслеживает именно эти копии.", place=self.browser.drop_target()), rect)
+        elif self.current:
+            self.drop_overlay.show_text(
+                tr("Отпустите, чтобы создать проект"),
+                tr("Папка или файлы станут новым проектом — T-Hub спросит, как его назвать."), rect)
         else:
             self.drop_overlay.show_text(
                 tr("Отпустите, чтобы создать проект"),
-                tr("Проект не открыт — файлы можно сделать новым проектом или добавить в существующий."))
+                tr("Проект не открыт — файлы можно сделать новым проектом или добавить в существующий."), rect)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
         if self.drop_overlay.isVisible():
-            self.drop_overlay.setGeometry(self.centralWidget().rect())
+            self.drop_overlay.setGeometry(self._drop_rect())
 
     def _show_projects_page(self):
         if self.pages.currentIndex() != 0:
             self.pages.setCurrentIndex(0)
             self.nav.button(1 if self.favorites_mode else 0).setChecked(True)
 
-    def handle_drop(self, paths: list[str]):
+    def handle_drop(self, paths: list[str], kind: str | None = None):
         self.raise_()
         self.activateWindow()
-        if self.pages.currentWidget() is self.storage:  # открыто «Хранилище» — файлы идут туда
+        if kind is None:  # как раньше: по открытой странице
+            kind = "storage" if self.pages.currentWidget() is self.storage else "project" if self.current else "new"
+        if kind == "storage":  # открыто «Хранилище» — файлы идут туда
             self.storage.upload_paths(paths)
             return
-        if self.current:  # открыт проект — загружаем в текущую папку
+        if kind == "project" and self.current:  # открыт проект — загружаем в текущую папку
             self._show_projects_page()
             self.browser.upload(paths)
             return
+        self._show_projects_page()
         if len(paths) == 1 and (Path(paths[0]) / DIRNAME).is_dir():  # перетащили сам проект T-Hub
             config.remember_project(paths[0])
             self._show_projects_page()
@@ -1148,6 +1389,8 @@ class MainWindow(QMainWindow):
     def _ask_drop_target(self, paths: list[str]):
         single_dir = len(paths) == 1 and Path(paths[0]).is_dir() and _trackable(paths[0])
         d = dialogs.StyledDialog(self, tr("Куда загрузить файлы?"), "upload",
+                                 tr("Создайте из этих файлов новый проект или добавьте их в существующий.")
+                                 if self.current else
                                  tr("Сейчас не открыт ни один проект. Создайте из этих файлов новый проект "
                                     "или добавьте их в существующий."))
         if single_dir:

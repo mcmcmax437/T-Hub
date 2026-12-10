@@ -48,6 +48,9 @@ def friendly_error(e: Exception) -> str:
         return known[name]
     if name == "FloodWaitError":
         return tr("Telegram просит подождать {n} с перед повтором.", n=getattr(e, 'seconds', '?'))
+    local_fs = (FileNotFoundError, FileExistsError, PermissionError, IsADirectoryError, NotADirectoryError)
+    if isinstance(e, local_fs):  # ошибка диска, а не сети — не называем её «нет соединения»
+        return tr("Ошибка файла на компьютере: {error}", error=e)
     if isinstance(e, (ConnectionError, OSError)) and not getattr(e, "__module__", "").startswith("tgvc"):
         return tr("Нет соединения с Telegram: {error}", error=e)
     return tr_msg(str(e)) or name

@@ -724,6 +724,182 @@ T = {
         'To decline, read the policy to the end',
     'Открыть в браузере':
         'Open in browser',
+    'Скачивание новых версий…':
+        'Downloading new versions…',
+    'Скачать их в папки проектов на этом компьютере?':
+        'Download them into the project folders on this computer?',
+    'Новые версии не скачаны — их можно скачать в панели справа у каждого проекта.':
+        "New versions were not downloaded — you can download them in each project's panel on the right.",
+    'Нужно ваше участие (несохранённые изменения или слияние): {names} — откройте проект и нажмите «Скачать изменения» в панели справа.':
+        'Needs your attention (unsaved changes or a merge): {names} — open the project and click “Download changes” in the panel on the right.',
+    'С других компьютеров пришли новые версии проектов:':
+        'New project versions arrived from other computers:',
+    'Проверять при запуске':
+        'Check on startup',
+    'При запуске проверять Telegram и спрашивать, скачивать ли новые версии проектов':
+        'On startup, check Telegram and ask whether to download new project versions',
+    'Проверить Telegram: новые версии скачаются только после вашего согласия; свои сохранённые версии отправятся':
+        'Check Telegram: new versions are downloaded only after you agree; your saved versions are sent',
+    'Новые версии в Telegram':
+        'New versions in Telegram',
+    'Скачать их в папку проекта?\n{path}':
+        'Download them into the project folder?\n{path}',
+    'Новые версии не скачаны — их можно скачать позже в панели справа.':
+        'New versions were not downloaded — you can download them later in the panel on the right.',
+    'Новых версий в Telegram нет.':
+        'No new versions in Telegram.',
+    'В Telegram есть новые версии с других компьютеров: {n}.':
+        'Telegram has new versions from other computers: {n}.',
+    'В Telegram есть новые версии, а в папке — несохранённые изменения ({n}). Сохранить их как версию и затем синхронизировать?':
+        'There are new versions in Telegram and unsaved changes in the folder ({n}). Save them as a version and then sync?',
+    'Несохранённых изменений: {n} — сохраните версию, чтобы отправить их.':
+        'Unsaved changes: {n} — save a version to send them.',
+    'Панель изменений справа: сохранить версию, скачать новые версии из Telegram':
+        'Changes panel on the right: save a version, download new versions from Telegram',
+    'Изменения по строкам и история версий':
+        'Line-by-line changes and version history',
+    'Нет несохранённых изменений.\nПравьте файлы в папке проекта — изменения появятся здесь.':
+        'No unsaved changes.\nEdit files in the project folder — the changes will appear here.',
+    'Описание (необязательно)':
+        'Description (optional)',
+    'Проверить':
+        'Check',
+    'Спросить Telegram, есть ли новые версии с других компьютеров':
+        'Ask Telegram for new versions from other computers',
+    'Проверка Telegram…':
+        'Checking Telegram…',
+    'Скачать новые версии из Telegram в папку проекта: {path}':
+        'Download new versions from Telegram into the project folder: {path}',
+    'Описание версии':
+        'Version summary',
+    'Сохранить состояние папки как новую версию':
+        'Save the folder as a new version',
+    'Версий пока нет':
+        'No versions yet',
+    'Проект ещё не отправлен в Telegram':
+        "The project hasn't been sent to Telegram yet",
+    'Всё синхронизировано':
+        'Everything is in sync',
+    'Есть неотправленные версии':
+        'There are unsent versions',
+    'В Telegram есть новые версии':
+        'New versions in Telegram',
+    'Новые версии и здесь, и в Telegram':
+        'New versions both here and in Telegram',
+    'Открыта старая версия':
+        'An old version is open',
+    'С других компьютеров: {n}. «Скачать» сохранит их в папку проекта.':
+        'From other computers: {n}. “Download” saves them into the project folder.',
+    'Скачать изменения':
+        'Download changes',
+    'Открыта старая версия — выберите ветку, чтобы сохранять':
+        'An old version is open — choose a branch to save',
+    'Проверено в {time}':
+        'Checked at {time}',
+    'без описания':
+        'no description',
+    'Скачать изменения ({n})':
+        'Download changes ({n})',
+    'Отправить в Telegram ({n})':
+        'Send to Telegram ({n})',
+    'Если одни и те же места изменены и здесь, и на другом компьютере, T-Hub покажет конфликты.':
+        'If the same places were changed both here and on the other computer, T-Hub will show the conflicts.',
+    'версия|версии|версий':
+        'version|versions',
+    'Отправьте проект, чтобы он был доступен на других компьютерах.':
+        'Send the project to make it available on other computers.',
+    'В папке есть несохранённые изменения ({n}). Сначала сохранить их как версию, а потом скачать новые версии из Telegram?':
+        'The folder has unsaved changes ({n}). Save them as a version first and then download the new versions from Telegram?',
+    'удалён':
+        'deleted',
+    'Показать очередь: пауза, продолжение, отмена':
+        'Show the queue: pause, resume, cancel',
+    'В очереди на загрузку: {n}':
+        'Queued for upload: {n}',
+    '«{name}» уже в очереди скачивания — её видно внизу слева.':
+        '“{name}” is already in the download queue — see the bottom left corner.',
+    'Не удалось: {name} — {error}':
+        'Failed: {name} — {error}',
+    'Отменить':
+        'Cancel',
+    'Загрузки и скачивания':
+        'Uploads and downloads',
+    'Сейчас ничего не загружается и не скачивается.':
+        'Nothing is uploading or downloading right now.',
+    'Отменить всё':
+        'Cancel all',
+    'Очистить список':
+        'Clear list',
+    'Убрать завершённые и отменённые':
+        'Remove finished and cancelled',
+    'на паузе: {n}':
+        'paused: {n}',
+    'ошибки: {n}':
+        'errors: {n}',
+    'загрузка':
+        'uploading',
+    'скачивание':
+        'downloading',
+    'ставится на паузу…':
+        'pausing…',
+    'Пауза для всех':
+        'Pause all',
+    'Продолжить все':
+        'Resume all',
+    'загрузка: {n}':
+        'uploading: {n}',
+    'скачивание: {n}':
+        'downloading: {n}',
+    'отменяется…':
+        'cancelling…',
+    'Пауза':
+        'Pause',
+    'Отправка «{project}»: {done} из {total}, осталось {left}  ›':
+        'Sending “{project}”: {done} of {total}, {left} left  ›',
+    'Всё готово':
+        'All done',
+    'ошибка':
+        'error',
+    'в очереди':
+        'queued',
+    'на паузе':
+        'paused',
+    'готово':
+        'done',
+    'отменено':
+        'cancelled',
+    'Порядок файлов':
+        'File order',
+    'Служебные и скрытые файлы показаны (.env, .gitignore, desktop.ini…). Нажмите, чтобы скрыть.':
+        'Service and hidden files are shown (.env, .gitignore, desktop.ini…). Click to hide them.',
+    'Служебные и скрытые файлы скрыты (.env, .gitignore, desktop.ini…). Нажмите, чтобы показать.':
+        'Service and hidden files are hidden (.env, .gitignore, desktop.ini…). Click to show them.',
+    'В хранилище нет таких файлов ({kind}).':
+        'There are no such files in Storage ({kind}).',
+    'Здесь только служебные и скрытые файлы — нажмите на «глазик», чтобы их показать.':
+        'Only service and hidden files are here — click the eye to show them.',
+    'Потяните, чтобы изменить размер зон':
+        'Drag to resize the areas',
+    'Сбросить размеры зон':
+        'Reset area sizes',
+    'Проекты слева':
+        'Projects on the left',
+    'Проекты сверху':
+        'Projects on top',
+    'Служебные и скрытые файлы показаны (.tgvcignore, .gitignore, .env…). Нажмите, чтобы скрыть.':
+        'Service and hidden files are shown (.tgvcignore, .gitignore, .env…). Click to hide them.',
+    'Служебные и скрытые файлы скрыты (.tgvcignore, .gitignore, .env…). Нажмите, чтобы показать. В версиях они сохраняются как обычно.':
+        'Service and hidden files are hidden (.tgvcignore, .gitignore, .env…). Click to show them. They are still saved in versions as usual.',
+    'Создайте из этих файлов новый проект или добавьте их в существующий.':
+        'Make these files a new project or add them to an existing one.',
+    'Папка или файлы станут новым проектом — T-Hub спросит, как его назвать.':
+        'The folder or files will become a new project — T-Hub will ask what to call it.',
+    'Ошибка файла на компьютере: {error}':
+        'File error on this computer: {error}',
+    'Отпустите, чтобы загрузить в хранилище':
+        'Drop to upload to Storage',
+    'Файлы сохранятся в вашем «Избранном» Telegram и будут доступны в T-Hub на любом вашем компьютере.':
+        'The files will be kept in your Telegram Saved Messages and available in T-Hub on any of your computers.',
     'Обновить до {v}':
         'Update to {v}',
     'Вышла новая версия T-Hub — скачать и установить':

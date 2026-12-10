@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QFile, QRectF, QSize, Qt, QTimer, Signal
@@ -13,13 +14,15 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QFileDialo
 
 from .. import config, sync, telemetry
 from ..i18n import plural, tr, tr_msg
-from ..errors import ProjectMissing
+from ..errors import DirtyWorktree, ProjectMissing
 from ..repo import Repo
 from . import dialogs, theme
 from .cards import CardView
 from .common import friendly_error, human_size
 from .anim_widgets import FillButton
 from .painting import icon, kind_of, paint_folder
+from .changes_panel import ChangesPanel, incoming_outgoing
+from .panes import PaneSplitter
 from .versions import FileHistoryDialog, VersionsWindow, auto_push
 
 STATE_TEXT = {
@@ -32,6 +35,7 @@ STATE_TEXT = {
     "detached": (tr("открыта старая версия"), theme.YELLOW),
 }
 _VERSION_CACHE: dict = {}
+_INCOMING_CACHE: dict = {}  # (папка, своя версия, версия в Telegram) → (входящие, число исходящих)
 
 
 def folder_pixmap(color: str, w: int = 52, h: int = 44) -> QPixmap:
@@ -42,6 +46,16 @@ def folder_pixmap(color: str, w: int = 52, h: int = 44) -> QPixmap:
     paint_folder(p, QRectF(1, 1, w - 2, h - 2), color)
     p.end()
     return pm
+
+
+SERVICE_NAMES = {"desktop.ini", "thumbs.db"}  # системные файлы Windows — тоже служебные
+
+
+def is_service(rel: str) -> bool:
+    """Служебный/скрытый файл: имя файла или любой папки в пути начинается с точки
+    (.tgvcignore, .gitignore, .env, .vscode/…) или это системный файл Windows."""
+    parts = rel.split("/")
+    return any(p.startswith(".") for p in parts) or parts[-1].lower() in SERVICE_NAMES
 
 
 def browse_snapshot(root: str) -> dict:
@@ -56,7 +70,15 @@ def browse_snapshot(root: str) -> dict:
         _VERSION_CACHE[key] = repo.version_counts() if head else {}
     status = {p: "A" for p in st.added}
     status.update({p: "M" for p in st.modified})
+    tip = repo.refs["remote"].get(repo.branch) if repo.branch else None
+    ikey = (root, head, tip)
+    if ikey not in _INCOMING_CACHE:
+        if len(_INCOMING_CACHE) > 16:
+            _INCOMING_CACHE.clear()
+        _INCOMING_CACHE[ikey] = incoming_outgoing(repo, head, tip)
+    incoming, outgoing = _INCOMING_CACHE[ikey]
     return {
+        "incoming": incoming, "outgoing": outgoing,
         "name": repo.cfg["name"], "project_id": repo.cfg["project_id"], "branch": repo.branch,
         "head": head, "refs": repo.refs, "merge_head": repo.cfg.get("merge_head"),
         "pushed": bool(repo.cfg.get("head_msg")), "state": repo.sync_state(),
@@ -121,8 +143,8 @@ class ProjectBrowser(QWidget):
         self.branch_box.setToolTip(tr("Ветка проекта"))
         self.branch_box.activated.connect(self._branch_selected)
         head.addWidget(self.branch_box)
-        self.btn_changes = self._tool("changes", tr("Изменения"), lambda: self.open_versions(0))
-        self.btn_changes.setToolTip(tr("Несохранённые изменения и сохранение версии"))
+        self.btn_changes = self._tool("changes", tr("Изменения"), self._toggle_panel, checkable=True)
+        self.btn_changes.setToolTip(tr("Панель изменений справа: сохранить версию, скачать новые версии из Telegram"))
         head.addWidget(self.btn_changes)
         self.btn_history = self._tool("history", "", lambda: self.open_versions(1))
         self.btn_history.setToolTip(tr("История версий проекта"))
@@ -133,7 +155,8 @@ class ProjectBrowser(QWidget):
         self.btn_sync.setText(" " + tr("Синхронизировать"))
         self.btn_sync.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.btn_sync.clicked.connect(lambda: self._remote_op("sync"))
-        self.btn_sync.setToolTip(tr("Получить новые версии из Telegram и отправить свои"))
+        self.btn_sync.setToolTip(tr("Проверить Telegram: новые версии скачаются только после вашего согласия; "
+                                    "свои сохранённые версии отправятся"))
         head.addWidget(self.btn_sync)
 
         self.view_grid = self._tool("grid", "", None, checkable=True)
@@ -228,6 +251,11 @@ class ProjectBrowser(QWidget):
         self.sort_key = cfg.get("folder_sort", "name")
         self.sort_desc = bool(cfg.get("folder_sort_desc", False))
         self.kind_filter = "all"
+        self.show_service = bool(cfg.get("show_service_files", False))
+        self.btn_service = self._tool("eye", "", self._toggle_service)
+        self.btn_service.setObjectName("viewChip")
+        self.btn_service.setCheckable(True)
+        self._update_service_button()
         self.btn_filter = self._tool("filter", "", None)
         self.btn_filter.setObjectName("viewChip")
         self.btn_filter.setPopupMode(QToolButton.InstantPopup)
@@ -237,9 +265,15 @@ class ProjectBrowser(QWidget):
         self.btn_sort.setPopupMode(QToolButton.InstantPopup)
         self.btn_sort.setToolTip(tr("Порядок файлов в папке"))
         self._build_view_menus()
+        nav.addWidget(self.btn_service)
         nav.addWidget(self.btn_filter)
         nav.addWidget(self.btn_sort)
-        lay.addLayout(nav)
+        files_side = QWidget()
+        fl = QVBoxLayout(files_side)
+        fl.setContentsMargins(0, 0, 0, 0)
+        fl.setSpacing(10)
+        fl.addLayout(nav)
+        self._files_layout = fl
 
         # ---- содержимое ---------------------------------------------------------------
         self.scroll = QScrollArea()
@@ -266,7 +300,21 @@ class ProjectBrowser(QWidget):
         il.addWidget(self.empty)
         il.addStretch(1)
         self.scroll.setWidget(inner)
-        lay.addWidget(self.scroll, 1)
+        fl.addWidget(self.scroll, 1)
+        self.panel = ChangesPanel(self)
+        self.split = PaneSplitter(Qt.Horizontal)
+        self.split.addWidget(files_side)
+        self.split.addWidget(self.panel)
+        self.split.setStretchFactor(0, 1)
+        self.split.setStretchFactor(1, 0)
+        files_side.setMinimumWidth(280)
+        self.split.splitterMoved.connect(lambda *_: self._save_panel_width())
+        lay.addWidget(self.split, 1)
+        show_panel = config.load_config().get("changes_panel", True)
+        self.panel.setVisible(show_panel)
+        self.btn_changes.setChecked(show_panel)
+        self._panel_width = int(config.load_config().get("changes_panel_width", 320))
+        QTimer.singleShot(0, self._apply_panel_width)
 
         # изменения в папке проекта: опрос каждые 3 с (в фоне — каждые 6 с) и сразу при возврате в окно.
         # QFileSystemWatcher не используем: в Windows он держит папки открытыми, и их нельзя переименовать.
@@ -281,6 +329,51 @@ class ProjectBrowser(QWidget):
         self._ticks = 0
         self._alerted = None
         QApplication.instance().applicationStateChanged.connect(self._app_state)
+
+    COMPACT_WIDTH = 940  # уже этого — кнопки в шапке проекта только значками (зона проекта сужена)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._set_compact(self.width() < self.COMPACT_WIDTH)
+
+    def _set_compact(self, on: bool):
+        if on == getattr(self, "_compact", False):
+            return
+        self._compact = on
+        style = Qt.ToolButtonIconOnly if on else Qt.ToolButtonTextBesideIcon
+        for b in (self.btn_changes, self.btn_sync):
+            b.setToolButtonStyle(style)
+        self.btn_upload.setText("" if on else "  " + tr("Загрузить"))
+        self.btn_upload.setToolTip(tr("Загрузить") if on else "")
+        self.branch_box.setMinimumWidth(90 if on else 130)
+
+    # ---- панель изменений справа -------------------------------------------------------------
+
+    def _toggle_panel(self):
+        on = not self.panel.isVisible()
+        self.panel.setVisible(on)
+        self.btn_changes.setChecked(on)
+        cfg = config.load_config()
+        cfg["changes_panel"] = on
+        config.save_config(cfg)
+        if on:
+            self._apply_panel_width()
+            self.panel.update_from(self.snap)
+        if self.snap:
+            self._update_changes_bar(self.snap)
+
+    def _apply_panel_width(self):
+        total = sum(self.split.sizes())
+        if total > 0 and self.panel.isVisible():
+            w = max(self.panel.minimumWidth(), min(self._panel_width, total - 300))
+            self.split.setSizes([total - w, w])
+
+    def _save_panel_width(self):
+        if self.panel.isVisible():
+            self._panel_width = self.split.sizes()[1]
+            cfg = config.load_config()
+            cfg["changes_panel_width"] = self._panel_width
+            config.save_config(cfg)
 
     def _tool(self, ic, text, fn, checkable=False) -> QToolButton:
         b = QToolButton()
@@ -313,6 +406,7 @@ class ProjectBrowser(QWidget):
         self.folders.set_items([])
         self.files.set_items([])
         self.refresh(label=tr("Загрузка проекта…"))
+        QTimer.singleShot(1500, self.panel.check)  # открыли проект — спросить Telegram о новых версиях
 
     def refresh_view(self):
         """Перерисовать карточки (например, после смены настройки показа расширений)."""
@@ -377,7 +471,7 @@ class ProjectBrowser(QWidget):
     def _update_changes_bar(self, snap: dict):
         changes = snap["changes"]
         show = bool(changes) and not snap["merge_head"] and bool(snap["branch"])
-        self.changes_bar.setVisible(show)
+        self.changes_bar.setVisible(show and not self.panel.isVisible())  # с панелью полоса не нужна
         if not show:
             self._alerted = None
             return
@@ -438,6 +532,7 @@ class ProjectBrowser(QWidget):
         self.btn_changes.setText(" " + (tr("Изменения ({n})", n=n) if n else tr("Изменения")))
         self.btn_changes.setStyleSheet(f"QToolButton {{ border-color: {theme.YELLOW}; }}" if n else "")
         self._update_changes_bar(snap)
+        self.panel.update_from(snap)
 
         self.branch_box.blockSignals(True)
         self.branch_box.clear()
@@ -474,11 +569,12 @@ class ProjectBrowser(QWidget):
     def _render(self):
         if not self.snap:
             return
-        key = (self.snap["sig"], self.cwd, self.filter, self.sort_key, self.sort_desc, self.kind_filter)
+        key = (self.snap["sig"], self.cwd, self.filter, self.sort_key, self.sort_desc, self.kind_filter,
+               self.show_service)
         if key == self._render_key:
             return
         self._render_key = key
-        files, status, versions = self.snap["files"], self.snap["status"], self.snap["versions"]
+        files, status, versions = self._visible_files(), self.snap["status"], self.snap["versions"]
         root = Path(self.root)
         prefix = self.cwd + "/" if self.cwd else ""
         folder_counts: dict[str, int] = {}
@@ -616,6 +712,38 @@ class ProjectBrowser(QWidget):
         for b in (self.btn_filter, self.btn_sort):
             b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
 
+    def _visible_files(self) -> dict:
+        """Файлы проекта для показа: без служебных, если «глазик» выключен (в версиях они всё равно есть)."""
+        files = self.snap["files"] if self.snap else {}
+        if self.show_service:
+            return files
+        return {rel: v for rel, v in files.items() if not is_service(rel)}
+
+    def _update_service_button(self):
+        on = self.show_service
+        self.btn_service.setChecked(on)
+        self.btn_service.setIcon(icon("eye" if on else "eye_off", theme.TEXT, 18))
+        self.btn_service.setProperty("active", on)
+        self.btn_service.style().unpolish(self.btn_service)
+        self.btn_service.style().polish(self.btn_service)
+        self.btn_service.setToolTip(
+            tr("Служебные и скрытые файлы показаны (.tgvcignore, .gitignore, .env…). Нажмите, чтобы скрыть.")
+            if on else
+            tr("Служебные и скрытые файлы скрыты (.tgvcignore, .gitignore, .env…). Нажмите, чтобы показать. "
+               "В версиях они сохраняются как обычно."))
+
+    def _toggle_service(self):
+        self.show_service = not self.show_service
+        cfg = config.load_config()
+        cfg["show_service_files"] = self.show_service
+        config.save_config(cfg)
+        telemetry.track("service_files", shown=self.show_service)
+        self._update_service_button()
+        if not self.show_service and self.cwd and any(is_service(p) for p in self.cwd.split("/")):
+            self.cwd = ""  # открытая скрытая папка исчезла из вида — вернуться в корень
+        self._render_key = None
+        self._render()
+
     def _set_kind_filter(self, key: str):
         self.kind_filter = key
         telemetry.track("folder_filter", kind=key)
@@ -666,7 +794,7 @@ class ProjectBrowser(QWidget):
             return []
         prefix = rel + "/" if rel else ""
         out = set()
-        for f in self.snap["files"]:
+        for f in self._visible_files():
             if f.startswith(prefix):
                 rest = f[len(prefix):]
                 if "/" in rest:
@@ -864,6 +992,18 @@ class ProjectBrowser(QWidget):
             telemetry.track("upload_stopped")
             self._done(str(e))
             return
+        if isinstance(e, DirtyWorktree) and self.snap and self.snap.get("changes") and self.snap.get("branch"):
+            # в Telegram новые версии, а в папке несохранённые правки — предложить сохранить и повторить
+            self.refresh()
+            r = dialogs.question(
+                self, tr("Синхронизация"),
+                tr("В Telegram есть новые версии, а в папке — несохранённые изменения ({n}). Сохранить их как "
+                   "версию и затем синхронизировать?", n=len(self.snap["changes"])) + "\n\n"
+                + tr("Если одни и те же места изменены и здесь, и на другом компьютере, T-Hub покажет конфликты."),
+                QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Yes)
+            if r == QMessageBox.Yes:
+                self.panel.commit(then=lambda: self._remote_op(self._dirty_retry))
+            return
         telemetry.error(e, "browser")
         dialogs.warning(self, tr("Ошибка"), friendly_error(e))
         self.refresh()
@@ -881,9 +1021,12 @@ class ProjectBrowser(QWidget):
         self._done(msg)
 
     def _remote_op(self, op: str):
+        """push — отправить; pull — скачать; sync — проверить Telegram и спросить, скачивать ли новые версии
+        (свои сохранённые версии отправляются); sync_pull — скачать и отправить (после согласия)."""
         if not self.root or self.btn_sync.busy():
             return
         root = self.root
+        self._dirty_retry = "sync_pull" if op in ("sync", "sync_pull") else op
 
         def fn():
             repo = Repo(Path(root))
@@ -891,6 +1034,18 @@ class ProjectBrowser(QWidget):
             quiet = lambda *_: None
             if op == "push":
                 return tr_msg(sync.push(repo, r, c, log=quiet)), []
+            if op == "sync":
+                # только проверка: описания версий, файлы в папке не меняются
+                if repo.cfg.get("head_msg") and repo.branch:
+                    sync.fetch(repo, r, c, log=quiet)
+                    repo = Repo(Path(root))
+                    tip = repo.refs["remote"].get(repo.branch)
+                    incoming, _out = incoming_outgoing(repo, repo.head(), tip)
+                    if incoming:
+                        return {"ask": incoming}
+                if repo.head() and repo.branch and repo.sync_state() in ("local", "ahead"):
+                    return tr_msg(sync.push(repo, r, c, log=quiet)), []
+                return tr("Новых версий в Telegram нет."), []
             res = ("", [])
             if repo.cfg.get("head_msg"):
                 res = sync.pull(repo, r, c, log=quiet)
@@ -903,17 +1058,48 @@ class ProjectBrowser(QWidget):
             return res
 
         labels = {"push": tr("Отправка в Telegram…"), "pull": tr("Получение из Telegram…"),
-                  "sync": tr("Синхронизация с Telegram…")}
+                  "sync": tr("Проверка Telegram…"), "sync_pull": tr("Синхронизация с Telegram…")}
         self.btn_sync.start()
 
         def ok(res):
             self.btn_sync.finish()
+            if isinstance(res, dict):  # в Telegram новые версии — спросить, скачивать ли
+                self.panel._checked_at[root] = time.time()
+                self.refresh()
+                self._ask_download(res["ask"])
+                return
+            n = len((self.snap or {}).get("changes", []))
+            if n and op != "push" and not res[1]:  # синхронизация не трогает несохранённое — подсказать
+                res = ((res[0] + "  ·  " if res[0] else "")
+                       + tr("Несохранённых изменений: {n} — сохраните версию, чтобы отправить их.", n=n), res[1])
             self._report_merge(res)
 
         def err(e):
             self.btn_sync.finish()
             self._error(e)
         self.worker.submit(fn, ok, err, labels[op])
+
+    def _ask_download(self, incoming: list):
+        lines = []
+        for c in incoming[:5]:
+            msg = (c["message"] or "").splitlines()[0] if c["message"] else tr("без описания")
+            lines.append(f"• {msg}  ({c['author']})")
+        if len(incoming) > 5:
+            lines.append(tr("…и ещё {n}", n=len(incoming) - 5))
+        r = dialogs.question(
+            self, tr("Новые версии в Telegram"),
+            tr("В Telegram есть новые версии с других компьютеров: {n}.",
+               n=plural(len(incoming), "версия|версии|версий")) + "\n\n" + "\n".join(lines) + "\n\n"
+            + tr("Скачать их в папку проекта?\n{path}", path=self.root),
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+        if r != QMessageBox.Yes:
+            self._done(tr("Новые версии не скачаны — их можно скачать позже в панели справа."))
+            return
+        self._dirty_retry = "sync_pull"
+        if self.snap and self.snap.get("changes"):
+            self.panel.pull(after="sync_pull")  # сначала предложит сохранить свои правки
+        else:
+            self._remote_op("sync_pull")
 
     def _checkout(self, target: str):
         force = False
