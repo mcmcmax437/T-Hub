@@ -45,6 +45,7 @@ class Transfer:
     state: str = QUEUED
     done_bytes: int = 0
     error: str = ""
+    note: str = ""            # «уже есть в хранилище» — вместо «готово»
     stop: str | None = None   # "pause" / "cancel" — просьба остановить идущую передачу
     result: object = field(default=None, repr=False)
 
@@ -211,7 +212,11 @@ class TransferManager(QObject):
                 raise TransferStopped(t.stop)
             r, c = self.worker.remote_and_key()
             if t.kind == "up":
-                return storage.upload(r, c, t.path, cb)
+                def stop():
+                    if t.stop:
+                        raise TransferStopped(t.stop)
+                bridge.progress.emit(tr("Проверка {name}", name=t.name), 0, 0)
+                return storage.upload_new(r, c, t.path, cb, stop)
             return storage.download(r, c, t.file, t.dest, cb)
 
         self.worker.submit(fn, lambda res: self._done(t, res), lambda e: self._err(t, e), label)
@@ -228,6 +233,8 @@ class TransferManager(QObject):
         if t.stop == "cancel":  # отменили в последний момент, но файл уже передан — оставляем результат
             t.stop = None
         t.state, t.done_bytes, t.result = DONE, t.size, result
+        if t.kind == "up" and isinstance(result, tuple) and not result[1]:
+            t.note = tr("уже есть в хранилище — не загружен повторно")
         self.finished.emit(t)
         if t.on_done:
             t.on_done(result)
@@ -308,6 +315,8 @@ class _Row(QWidget):
                 text = tr("отменяется…")
         elif t.state == ERROR:
             text = tr("ошибка") + ": " + t.error
+        elif t.state == DONE and t.note:
+            text = t.note
         else:
             text = f"{size}  ·  {tr(STATE_TEXT[t.state])}"
         self.sub.setText(self.sub.fontMetrics().elidedText(text, Qt.ElideRight, 250))

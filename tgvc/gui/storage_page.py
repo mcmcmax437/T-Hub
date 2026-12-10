@@ -1,7 +1,8 @@
 """Страница «Хранилище»: просто файлы в «Избранном» — загрузить, посмотреть, скачать, удалить.
 
-Без проектов, версий и синхронизации: файл, загруженный на одном компьютере, сразу виден
-в списке на любом другом, где открыт тот же аккаунт.
+Без проектов и синхронизации: файл, загруженный на одном компьютере, сразу виден в списке на
+любом другом, где открыт тот же аккаунт. Файлы с одинаковым именем — версии одного файла
+(карточка — последняя, остальные — в «Версиях»); тот же самый файл повторно не загружается.
 """
 
 import os
@@ -11,8 +12,9 @@ from pathlib import Path
 
 from PySide6.QtCore import QPoint, QSize, Qt, Signal
 from PySide6.QtGui import QActionGroup
-from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton,
-                               QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu,
+                               QMessageBox, QPushButton, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                               QWidget)
 
 from .. import config, storage, telemetry
 from ..i18n import plural, tr
@@ -42,8 +44,9 @@ class StoragePage(QWidget):
         self.transfers.finished.connect(self._transfer_finished)
         self.transfers.failed.connect(
             lambda t: self.message.emit(tr("Не удалось: {name} — {error}", name=t.name, error=t.error)))
-        self._uploaded = 0
-        self.files: list[storage.StoredFile] = []
+        self._uploaded = self._skipped = 0
+        self.all_files: list[storage.StoredFile] = []   # все версии всех файлов
+        self.files: list[storage.StoredFile] = []       # по одному на имя — последняя версия
         self._loaded_at = 0.0
         self._loading = False
 
@@ -144,7 +147,8 @@ class StoragePage(QWidget):
         def ok(files):
             self._loading = False
             self._loaded_at = time.time()
-            self.files = files
+            self.all_files = files
+            self.files = storage.group_versions(files)
             self._render()
 
         def err(e):
@@ -283,9 +287,13 @@ class StoragePage(QWidget):
                 title, sub = f.name or f.sid, tr("загрузка не завершена — можно удалить")
             else:
                 date = datetime.fromtimestamp(f.uploaded).strftime("%d.%m.%Y %H:%M") if f.uploaded else ""
-                title, sub = f.name, "  ·  ".join(x for x in (human_size(f.size), date) if x)
+                ver = f"v{f.version_no}" if len(f.versions) > 1 else ""
+                title, sub = f.name, "  ·  ".join(x for x in (human_size(f.size), date, ver) if x)
+            tip = f"{title}\n{sub}"
+            if len(f.versions) > 1:
+                tip += "\n" + tr("Версий: {n} — меню «⋯» → «Версии»", n=len(f.versions))
             it = {"kind": "file", "title": title, "subtitle": sub, "file": f,
-                  "tooltip": f"{title}\n{sub}" + ("\n" + tr("Скачан на этот компьютер") if cached else "")}
+                  "tooltip": tip + ("\n" + tr("Скачан на этот компьютер") if cached else "")}
             if cached:  # превью картинок — для уже открытых на этом компьютере
                 it["abs_path"] = str(cached)
                 it["thumb_key"] = f"{cached}|{f.size}"
@@ -305,9 +313,11 @@ class StoragePage(QWidget):
         else:
             self.empty.setText(tr("Ничего не найдено."))
         if not self._loading or self.files:
-            total = sum(f.size for f in self.files if f.readable)
-            self.summary.setText(plural(len(self.files), "файл|файла|файлов") + "  ·  " + human_size(total)
-                                 + "  ·  " + tr("хранится в «Избранном» Telegram"))
+            total = sum(f.size for f in self.all_files if f.readable)  # в Telegram лежат все версии
+            extra = len(self.all_files) - len(self.files)
+            self.summary.setText(plural(len(self.files), "файл|файла|файлов")
+                                 + ("  ·  " + tr("старых версий: {n}", n=extra) if extra else "")
+                                 + "  ·  " + human_size(total) + "  ·  " + tr("хранится в «Избранном» Telegram"))
 
     # ---- действия -------------------------------------------------------------------------
 
@@ -335,10 +345,18 @@ class StoragePage(QWidget):
     def _transfer_finished(self, t):
         if t.kind != "up":
             return
-        self._uploaded += 1
+        if t.note:  # такой файл уже есть — не загружали
+            self._skipped += 1
+        else:
+            self._uploaded += 1
         if not any(x.kind == "up" and x.state in ("queued", "active") for x in self.transfers.items):
-            self.message.emit(tr("Загружено в хранилище: {n}", n=plural(self._uploaded, "файл|файла|файлов")))
-            self._uploaded = 0
+            parts = []
+            if self._uploaded:
+                parts.append(tr("Загружено в хранилище: {n}", n=plural(self._uploaded, "файл|файла|файлов")))
+            if self._skipped:
+                parts.append(tr("уже были в хранилище, не загружены повторно: {n}", n=self._skipped))
+            self.message.emit("  ·  ".join(parts))
+            self._uploaded = self._skipped = 0
             self.refresh(force=True)
 
     def _download(self, f: storage.StoredFile, dest: Path, then, purpose: str):
@@ -364,28 +382,46 @@ class StoragePage(QWidget):
     def save_file(self, f: storage.StoredFile):
         if not self._usable(f):
             return
-        dest, _ = QFileDialog.getSaveFileName(self, tr("Сохранить файл"), str(Path(_downloads_dir()) / f.name))
+        name = f.name
+        if f.versions and f is not f.versions[0]:  # старая версия — «Имя (v1).ext»
+            p = Path(f.name)
+            name = f"{p.stem} (v{f.version_no}){p.suffix}"
+        dest, _ = QFileDialog.getSaveFileName(self, tr("Сохранить файл"), str(Path(_downloads_dir()) / name))
         if not dest:
             return
         self._download(f, Path(dest), lambda p: self.message.emit(tr("Файл сохранён: {path}", path=p)), "save")
 
-    def delete_file(self, f: storage.StoredFile):
+    def delete_file(self, f: storage.StoredFile, only_this: bool = False, parent=None):
+        """Удалить файл со всеми версиями или (only_this) одну версию."""
         name = f.name if f.readable else tr("Зашифрованный файл")
-        r = dialogs.question(self, tr("Удалить файл"),
-                             tr("Удалить «{name}» из хранилища? Файл будет удалён из «Избранного» Telegram "
-                                "на всех устройствах, восстановить его будет нельзя.", name=name))
+        victims = [f] if only_this or len(f.versions) <= 1 else list(f.versions)
+        if only_this and len(f.versions) > 1:
+            text = tr("Удалить версию v{v} файла «{name}» из хранилища? Она будет удалена из «Избранного» Telegram "
+                      "на всех устройствах, восстановить её будет нельзя. Остальные версии останутся.",
+                      v=f.version_no, name=name)
+        elif len(victims) > 1:
+            text = tr("Удалить «{name}» из хранилища вместе со всеми версиями ({n})? Файлы будут удалены из "
+                      "«Избранного» Telegram на всех устройствах, восстановить их будет нельзя.",
+                      name=name, n=len(victims))
+        else:
+            text = tr("Удалить «{name}» из хранилища? Файл будет удалён из «Избранного» Telegram "
+                      "на всех устройствах, восстановить его будет нельзя.", name=name)
+        r = dialogs.question(parent or self, tr("Удалить файл"), text)
         if r != QMessageBox.Yes:
-            return
+            return False
 
         def fn():
-            storage.delete(self.worker.remote(), f)
+            for v in victims:
+                storage.delete(self.worker.remote(), v)
 
         def ok(_):
-            self.message.emit(tr("Файл «{name}» удалён", name=name))
+            self.message.emit(tr("Версия v{v} файла «{name}» удалена", v=f.version_no, name=name)
+                              if only_this and len(f.versions) > 1 else tr("Файл «{name}» удалён", name=name))
             self.refresh(force=True)
 
         self.worker.submit(fn, ok, lambda e: dialogs.warning(self, tr("Ошибка"), friendly_error(e)),
                            tr("Удаление…"))
+        return True
 
     def _usable(self, f: storage.StoredFile) -> bool:
         if f.complete and f.readable:
@@ -406,11 +442,86 @@ class StoragePage(QWidget):
         a.setEnabled(ok)
         a = m.addAction(icon("download", theme.TEXT, 16), tr("Скачать…"), lambda: self.save_file(f))
         a.setEnabled(ok)
+        if len(f.versions) > 1:
+            m.addAction(icon("history", theme.TEXT, 16), tr("Версии ({n})…", n=len(f.versions)),
+                        lambda: self.show_versions(f))
         m.addSeparator()
         m.addAction(icon("trash", theme.RED, 16), tr("Удалить"), lambda: self.delete_file(f))
         m.exec(gpos)
+
+    def show_versions(self, f: storage.StoredFile):
+        StorageVersionsDialog(self, f).exec()
 
     def _context_menu(self, pos):
         idx = self.view.indexAt(pos)
         if idx.isValid():
             self._menu(idx, self.view.viewport().mapToGlobal(pos))
+
+
+class StorageVersionsDialog(QDialog):
+    """Все версии файла хранилища: открыть, скачать, удалить одну версию."""
+
+    def __init__(self, page: StoragePage, f: storage.StoredFile):
+        super().__init__(page)
+        self.page, self.f = page, f
+        self.setWindowTitle(tr("Версии файла — {name}", name=f.name))
+        self.resize(620, 380)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        t = QLabel(f.name)
+        t.setObjectName("title")
+        lay.addWidget(t)
+        hint = QLabel(tr("Файл с тем же именем, загруженный снова, становится новой версией. "
+                         "Каждая версия хранится в Telegram целиком."))
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+        self.list = QTreeWidget()
+        self.list.setObjectName("panel")
+        self.list.setHeaderLabels([tr("Версия"), tr("Дата"), tr("Размер")])
+        self.list.setRootIsDecorated(False)
+        self.list.header().setSectionResizeMode(1, QHeaderView.Stretch)
+        for v in f.versions:
+            date = datetime.fromtimestamp(v.uploaded).strftime("%d.%m.%Y %H:%M") if v.uploaded else ""
+            label = f"v{v.version_no}" + ("  · " + tr("последняя") if v is f.versions[0] else "")
+            it = QTreeWidgetItem([label, date, human_size(v.size)])
+            it.setData(0, Qt.UserRole, v.sid)
+            self.list.addTopLevelItem(it)
+        self.list.setCurrentItem(self.list.topLevelItem(0))
+        self.list.itemDoubleClicked.connect(lambda *_: self._open())
+        lay.addWidget(self.list, 1)
+        row = QHBoxLayout()
+        for text, fn in ((tr("Открыть"), self._open), (tr("Скачать…"), self._save)):
+            b = QPushButton(text)
+            b.clicked.connect(fn)
+            row.addWidget(b)
+        self.btn_delete = QPushButton(tr("Удалить версию"))
+        self.btn_delete.setObjectName("dangerOutline")
+        self.btn_delete.clicked.connect(self._delete)
+        row.addWidget(self.btn_delete)
+        row.addStretch(1)
+        close = QPushButton(tr("Закрыть"))
+        close.clicked.connect(self.accept)
+        row.addWidget(close)
+        lay.addLayout(row)
+
+    def selected(self) -> storage.StoredFile | None:
+        it = self.list.currentItem()
+        sid = it.data(0, Qt.UserRole) if it else None
+        return next((v for v in self.f.versions if v.sid == sid), None)
+
+    def _open(self):
+        v = self.selected()
+        if v:
+            self.page.open_file(v)
+
+    def _save(self):
+        v = self.selected()
+        if v:
+            self.page.save_file(v)
+
+    def _delete(self):
+        v = self.selected()
+        if v:
+            if self.page.delete_file(v, only_this=True, parent=self):
+                self.accept()  # список перечитается — «Версии» можно открыть заново

@@ -77,9 +77,28 @@ def project_mtime(path: str) -> float:
         return 0.0
 
 
+_UPD_CACHE: dict = {}
+
+
+def pending_updates(path: str) -> int:
+    """Число версий в Telegram, которых нет в папке проекта (после последней проверки; без сети)."""
+    from .changes_panel import incoming_outgoing
+    try:
+        repo = Repo(Path(path))
+        if not repo.branch:
+            return 0
+        head, tip = repo.head(), repo.refs["remote"].get(repo.branch)
+        key = (path, head, tip)
+        if key not in _UPD_CACHE:
+            _UPD_CACHE[key] = len(incoming_outgoing(repo, head, tip)[0])
+        return _UPD_CACHE[key]
+    except Exception:  # noqa: BLE001 — папка удалена или повреждена
+        return 0
+
+
 def startup_check(worker) -> list[dict]:
     """При запуске: только проверить Telegram (описания версий, файлы в папках не меняются).
-    Возвращает проекты, где есть новые версии с других компьютеров, — скачивать спросим у пользователя."""
+    Возвращает проекты, где есть новые версии с других компьютеров, — скачивает их пользователь сам."""
     from .changes_panel import incoming_outgoing
     r, c = worker.remote_and_key()
     quiet = lambda *_: None
@@ -101,25 +120,6 @@ def startup_check(worker) -> list[dict]:
         except Exception:  # noqa: BLE001 — один сбойный проект не мешает остальным
             continue
     return found
-
-
-def download_updates(worker, projects: list[dict]) -> tuple[list[str], list[str]]:
-    """Скачать новые версии в папки проектов — только там, где это безопасно (нет несохранённых правок,
-    не нужно сливать). Возвращает (обновлённые, требующие внимания)."""
-    r, c = worker.remote_and_key()
-    done, later = [], []
-    for p in projects:
-        try:
-            repo = Repo(Path(p["path"]))
-            tip = repo.refs["remote"].get(repo.branch) if repo.branch else None
-            if not tip or not p["fast"] or not repo.status().clean:
-                later.append(p["name"])
-                continue
-            repo.merge(tip, f"telegram/{repo.branch}")
-            done.append(p["name"])
-        except Exception:  # noqa: BLE001
-            later.append(p["name"])
-    return done, later
 
 
 def dropped_paths(mime) -> list[str]:
@@ -240,6 +240,11 @@ class MainWindow(QMainWindow):
         self.resize(1320, 840)
         self.setMinimumSize(980, 620)
         self._startup_synced = False
+        self._updates: dict[str, int] = {}   # проект → сколько новых версий ждёт в Telegram
+        self._check_timer = QTimer(self)
+        self._check_timer.setInterval(5 * 60 * 1000)
+        self._check_timer.timeout.connect(self._periodic_check)
+        self._check_timer.start()
         self._autosync_errors: dict[str, str] = {}
         self._queue: dict | None = None
         self._queue_popup = None
@@ -597,40 +602,34 @@ class MainWindow(QMainWindow):
                                    tr("Проверка обновлений в Telegram…"))
 
     def _on_startup_sync(self, found: list[dict]):
-        """Нашлись новые версии — показать, где именно, и скачать только с согласия."""
+        """Проверка Telegram прошла: новые версии не скачиваются и окна не появляются — проекты с ними
+        отмечаются точкой на карточке, скачивает пользователь сам (панель справа → «Скачать изменения»)."""
         if self.current:
             self.browser.refresh()  # панель справа покажет новые версии открытого проекта
-        if not found:
-            return
-        lines = "\n".join(f"• {p['name']} — {plural(p['count'], 'версия|версии|версий')}" for p in found[:10])
-        if len(found) > 10:
-            lines += "\n" + tr("…и ещё {n}", n=len(found) - 10)
-        r = dialogs.question(
-            self, tr("Новые версии в Telegram"),
-            tr("С других компьютеров пришли новые версии проектов:") + "\n\n" + lines + "\n\n"
-            + tr("Скачать их в папки проектов на этом компьютере?"),
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
-        if r != QMessageBox.Yes:
-            self.show_message(tr("Новые версии не скачаны — их можно скачать в панели справа у каждого проекта."),
-                              15000)
-            return
+        before = set(self._updates)
+        self._refresh_update_marks(force=True)
+        new = [p["name"] for p in found if p["path"] not in before]
+        if new:
+            self.show_message(tr("Новые версии в Telegram: {names} — проекты отмечены точкой. Откройте проект и "
+                                 "нажмите «Скачать изменения» справа.", names=", ".join(new)), 15000)
 
-        def ok(res):
-            done, later = res
-            parts = []
-            if done:
-                parts.append(tr("Обновлено из Telegram: {names}", names=", ".join(done)))
-            if later:
-                parts.append(tr("Нужно ваше участие (несохранённые изменения или слияние): {names} — откройте "
-                                "проект и нажмите «Скачать изменения» в панели справа.", names=", ".join(later)))
-            self.show_message("  ·  ".join(parts), 20000)
-            if self.current:
-                self.browser.refresh()
+    def _periodic_check(self):
+        """Раз в несколько минут тихо проверить Telegram (если окно активно и ничего не делается)."""
+        if (not config.load_config().get("sync_on_startup", True) or not self._startup_synced
+                or not self.worker.idle or not self.isActiveWindow()):
+            return
+        self.worker.submit(lambda: startup_check(self.worker), self._on_startup_sync, lambda e: None, "")
+
+    def _refresh_update_marks(self, force: bool = False):
+        """Сколько новых версий из Telegram ждёт в каждом проекте (по уже скачанным описаниям — без сети)."""
+        marks = {}
+        for path in config.known_projects():
+            n = pending_updates(path)
+            if n:
+                marks[path] = n
+        if force or marks != self._updates:
+            self._updates = marks
             self.reload_projects()
-
-        self.worker.submit(lambda: download_updates(self.worker, found), ok,
-                           lambda e: dialogs.warning(self, tr("Ошибка"), friendly_error(e)),
-                           tr("Скачивание новых версий…"))
 
     def reconnect(self):
         def fn():
@@ -974,6 +973,7 @@ class MainWindow(QMainWindow):
         self.browser = ProjectBrowser(self.worker)
         self.browser.message.connect(self.show_message)
         self.browser.location_changed.connect(self._sync_folder_tree)
+        self.browser.location_changed.connect(lambda: self._refresh_update_marks())  # скачали — точка гаснет
         self.browser.remove_requested.connect(self._forget)
         self.browser.missing.connect(self._project_missing)
         self.content.addWidget(self.browser)
@@ -1069,9 +1069,12 @@ class MainWindow(QMainWindow):
             if q and q not in info["name"].lower():
                 continue
             sub = files_word(info["files"]) + (f"  ·  {folders_word(info['folders'])}" if info["folders"] else "")
+            upd = self._updates.get(path, 0)
+            tip = path + ("\n" + tr("В Telegram новые версии: {n} — откройте проект и нажмите «Скачать "
+                                     "изменения» справа", n=upd) if upd else "")
             items.append({"kind": "project", "title": info["name"], "subtitle": sub, "path": path,
                           "color": project_color(path), "favorite": path in favs, "accent_select": True,
-                          "autosync": path in auto, "tooltip": path})
+                          "autosync": path in auto, "tooltip": tip, "updates": upd})
         if cfg.get("show_cloud", True) and not self.favorites_mode:
             for p in self.cloud_projects:
                 if p["id"] in local_ids or (q and q not in p["name"].lower()):

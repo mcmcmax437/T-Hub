@@ -16,9 +16,14 @@ Telegram — 2 ГБ на файл). Отдельного каталога нет
 шифруется AES-256-GCM (служебные данные блока: id файла, часть, номер блока — блоки нельзя
 переставить или подменить); имя файла тоже шифруется (в meta). Без шифрования файл уходит
 обычным документом с настоящим именем — его видно и можно открыть прямо в Telegram.
+
+Версии: файлы с одинаковым именем — версии одного файла (group_versions); в карточке —
+последняя, остальные — в «Версиях». В meta записывается SHA-256 содержимого: тот же самый
+файл второй раз не загружается (upload_new). Старые версии сами не удаляются.
 """
 
 import base64
+import hashlib
 import json
 import math
 import os
@@ -52,6 +57,14 @@ class StoredFile:
     parts: dict[int, int] = field(default_factory=dict)  # номер части → id сообщения
     total_parts: int = 1
     readable: bool = True    # meta расшифровалась (файл зашифрован этим же ключом)
+    sha: str = ""            # SHA-256 содержимого (у файлов, загруженных до версий, — пусто)
+    versions: list = field(default_factory=list, repr=False)  # все версии, новые первыми (group_versions)
+
+    @property
+    def version_no(self) -> int:
+        """Номер версии: 1 — самая старая. Для файла без других версий — 1."""
+        vs = self.versions or [self]
+        return len(vs) - next((i for i, v in enumerate(vs) if v.sid == self.sid), 0)
 
     @property
     def complete(self) -> bool:
@@ -118,11 +131,59 @@ def list_files(remote: Remote, cipher) -> list[StoredFile]:
                 sf.name = str(meta.get("name") or sid)
                 sf.size = int(meta.get("size") or 0)
                 sf.uploaded = float(meta.get("uploaded") or 0)
+                sf.sha = str(meta.get("sha") or "")
             except Exception:  # noqa: BLE001 — другой ключ или повреждённая подпись
                 sf.readable = False
         out.append(sf)
     out.sort(key=lambda s: (s.uploaded, max(s.parts.values(), default=0)), reverse=True)
     return out
+
+
+def _version_key(sf: StoredFile) -> str:
+    if sf.readable and sf.complete and sf.name:
+        return "n:" + sf.name.casefold()
+    return "s:" + sf.sid  # недогруженные и чужие зашифрованные — отдельно
+
+
+def group_versions(files: list[StoredFile]) -> list[StoredFile]:
+    """Один элемент на имя файла — последняя версия; все версии (новые первыми) — в .versions."""
+    groups: dict[str, list[StoredFile]] = {}
+    for sf in files:
+        groups.setdefault(_version_key(sf), []).append(sf)
+    out = []
+    for vs in groups.values():
+        vs.sort(key=lambda s: (s.uploaded, max(s.parts.values(), default=0)), reverse=True)
+        for v in vs:
+            v.versions = vs
+        out.append(vs[0])
+    out.sort(key=lambda s: (s.uploaded, max(s.parts.values(), default=0)), reverse=True)
+    return out
+
+
+def file_sha256(path: str | Path, stop: Callable[[], None] | None = None) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(4 * 1024 * 1024):
+            h.update(chunk)
+            if stop:
+                stop()  # пауза/отмена из очереди
+    return h.hexdigest()
+
+
+def find_same(files: list[StoredFile], sha: str) -> StoredFile | None:
+    """Уже загруженный файл с тем же содержимым (по SHA-256)."""
+    return next((f for f in files if sha and f.sha == sha and f.complete and f.readable), None)
+
+
+def upload_new(remote: Remote, cipher, path: str | Path, progress: Progress = None,
+               stop: Callable[[], None] | None = None) -> tuple[StoredFile, bool]:
+    """Загрузить, если такого содержимого ещё нет. (файл, загружен ли). Тот же файл — (существующий, False);
+    то же имя с другим содержимым — новая версия."""
+    sha = file_sha256(path, stop)
+    same = find_same(list_files(remote, cipher), sha)
+    if same is not None:
+        return same, False
+    return upload(remote, cipher, path, progress, sha=sha), True
 
 
 class _Plain:
@@ -139,7 +200,7 @@ class _Plain:
 
 # ---- загрузка в Telegram ---------------------------------------------------------------------
 
-def upload(remote: Remote, cipher, path: str | Path, progress: Progress = None) -> StoredFile:
+def upload(remote: Remote, cipher, path: str | Path, progress: Progress = None, sha: str | None = None) -> StoredFile:
     path = Path(path)
     if not path.is_file():
         raise TGVCError(f"Файл не найден: {path}")
@@ -149,12 +210,14 @@ def upload(remote: Remote, cipher, path: str | Path, progress: Progress = None) 
         raise TGVCError(f"Файл {path.name} пустой — Telegram не принимает пустые файлы.")
     sid = secrets.token_hex(6)
     total = max(1, math.ceil(size / PART))
+    sha = sha or file_sha256(path)
     meta = _meta_blob(cipher if enc else _Plain, {"name": path.name, "size": size, "uploaded": time.time(),
-                                                   "mtime": path.stat().st_mtime}, sid)
+                                                   "mtime": path.stat().st_mtime, "sha": sha}, sid)
     title = "файл T-Hub" if enc else path.name
     if len(_caption(sid, 1, total, enc, title, meta)) > CAPTION_MAX:
         raise TGVCError("Слишком длинное имя файла — переименуйте его и загрузите снова.")
-    sf = StoredFile(sid=sid, name=path.name, size=size, uploaded=time.time(), encrypted=enc, total_parts=total)
+    sf = StoredFile(sid=sid, name=path.name, size=size, uploaded=time.time(), encrypted=enc, total_parts=total,
+                    sha=sha)
     sent = 0
     tmpdir = tempfile.mkdtemp(prefix="tgvc-store-")
     try:

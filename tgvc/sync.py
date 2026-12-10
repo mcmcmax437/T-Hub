@@ -30,7 +30,7 @@ from . import FORMAT_VERSION, config, telemetry
 from .crypto import PLAIN, Cipher
 from .errors import MissingObject, RemoteConflict, TGVCError
 from .objects import BLOB, COMMIT, LARGE, TREE, ObjectStore, compress, decompress, object_id
-from .pack import MAX_PACK_SIZE, decode_index, open_objects, write_pack
+from .pack import MAX_PACK_SIZE, PLAIN_MAGIC, decode_index, open_objects, write_pack
 from .remote.base import TAG, TAG_FILE, TAG_HEAD, TAG_PACK, Remote, caption_fields
 from .repo import Repo
 
@@ -180,11 +180,36 @@ class RemoteProject:
     def _index_cache(self, msg: int) -> Path:
         return config.cache_dir() / "packidx" / f"{self.project_id}-{msg}.json"
 
+    def pack_cipher(self, pack: dict):
+        """Режим конкретного пакета. В проекте без шифрования пакет мог быть записан зашифрованным
+        (так отправляли версии до 0.3.1 при включённом шифровании) — режим виден по заголовку пакета."""
+        if not self.plain:
+            return self.cipher
+        cache = self._pack_modes = getattr(self, "_pack_modes", {})
+        msg = pack["msg"]
+        if msg not in cache:
+            p = config.cache_dir() / "packidx" / f"{self.project_id}-{msg}.mode.json"
+            mode = (config.read_json(p) or {}).get("mode")
+            if mode is None:
+                magic = self.remote.read_range(msg, 0, len(PLAIN_MAGIC))
+                mode = "plain" if magic == PLAIN_MAGIC else "enc"
+                config.write_json(p, {"mode": mode})
+            cache[msg] = mode
+        if cache[msg] == "plain":
+            return PLAIN
+        from .keys import stored_cipher
+        cipher = stored_cipher()
+        if cipher is None:
+            raise TGVCError(f"Часть версий проекта «{self.name}» отправлена зашифрованной. Чтобы скачать их, "
+                            "включите шифрование в настройках и введите пароль T-Hub.")
+        return cipher
+
     def pack_index(self, pack: dict) -> dict:
         p = self._index_cache(pack["msg"])
         idx = config.read_json(p)
         if idx is None:
-            idx = decode_index(self.cipher, self.remote.read_range(pack["msg"], pack["idx_off"], pack["idx_len"]))
+            idx = decode_index(self.pack_cipher(pack),
+                               self.remote.read_range(pack["msg"], pack["idx_off"], pack["idx_len"]))
             config.write_json(p, idx)
         return idx
 
@@ -218,12 +243,9 @@ class RemoteProject:
             if not ids:
                 return
 
-        def emit(batch: list[tuple[str, bytes]]):
-            for (oid, _), raw in zip(batch, open_objects(self.cipher, batch, store_root)):
-                if raw is not None:
-                    sink(oid, raw)
+        packs = {p["msg"]: p for p in self.head["packs"]}
+        sizes = {m: p["size"] for m, p in packs.items()}
         loc = self.locations()
-        sizes = {p["msg"]: p["size"] for p in self.head["packs"]}
         by_pack = defaultdict(list)
         for oid in dict.fromkeys(ids):
             if oid not in loc:
@@ -232,6 +254,12 @@ class RemoteProject:
             by_pack[msg].append((off, ln, oid))
 
         for msg, items in by_pack.items():
+            cipher = self.pack_cipher(packs[msg])
+
+            def emit(batch: list[tuple[str, bytes]], cipher=cipher):
+                for (oid, _), raw in zip(batch, open_objects(cipher, batch, store_root)):
+                    if raw is not None:
+                        sink(oid, raw)
             items.sort()
             need = sum(i[1] for i in items)
             if sizes[msg] > 8 * 1024 * 1024 and need > 0.6 * sizes[msg]:
@@ -558,7 +586,8 @@ def push(repo: Repo, remote: Remote, cipher: Cipher, branches: list[str] | None 
             report(0, i, None)
             n = len(head["packs"]) + len(new_packs) + 1
             path = os.path.join(tmpdir, f"pack{n}.tgvc")
-            consumed, info, index = write_pack(str(store.root), objects[i:], path, cipher)
+            # режим задаёт проект в Telegram, а не текущая настройка шифрования
+            consumed, info, index = write_pack(str(store.root), objects[i:], path, rp.cipher)
             filename = f"{repo.cfg['name']}.{repo.cfg['project_id']}.pack{n}.tgvc"
             caption = (f"{TAG} {TAG_PACK}\nproject: {repo.cfg['name']}\nid: {repo.cfg['project_id']}\n"
                        f"objects: {info['count']}\nСлужебный пакет данных T-Hub. Не удаляйте его.")
@@ -603,7 +632,7 @@ def push(repo: Repo, remote: Remote, cipher: Cipher, branches: list[str] | None 
     repo.refs["remote"] = dict(head["refs"])
     repo.save()
     telemetry.track("push", size=telemetry.bucket_bytes(sum(size_of.values())),
-                    files=telemetry.bucket_count(len(size_of)), mode="plain" if cipher.plain else "enc",
+                    files=telemetry.bucket_count(len(size_of)), mode="plain" if rp.plain else "enc",
                     rewrite=bool(force))
     return "Отправлено: " + ", ".join(f"{b} → {c[:10]}" for b, c in updates.items())
 

@@ -1063,10 +1063,14 @@ class ProjectBrowser(QWidget):
 
         def ok(res):
             self.btn_sync.finish()
-            if isinstance(res, dict):  # в Telegram новые версии — спросить, скачивать ли
+            if isinstance(res, dict):  # в Telegram новые версии — не скачивать самим, показать в панели
                 self.panel._checked_at[root] = time.time()
                 self.refresh()
-                self._ask_download(res["ask"])
+                n = len(res["ask"])
+                self._done(tr("В Telegram новые версии: {n} — чтобы забрать их, нажмите «Скачать изменения» "
+                              "в панели справа.", n=plural(n, "версия|версии|версий")))
+                if not self.panel.isVisible():
+                    self._toggle_panel()
                 return
             n = len((self.snap or {}).get("changes", []))
             if n and op != "push" and not res[1]:  # синхронизация не трогает несохранённое — подсказать
@@ -1078,28 +1082,6 @@ class ProjectBrowser(QWidget):
             self.btn_sync.finish()
             self._error(e)
         self.worker.submit(fn, ok, err, labels[op])
-
-    def _ask_download(self, incoming: list):
-        lines = []
-        for c in incoming[:5]:
-            msg = (c["message"] or "").splitlines()[0] if c["message"] else tr("без описания")
-            lines.append(f"• {msg}  ({c['author']})")
-        if len(incoming) > 5:
-            lines.append(tr("…и ещё {n}", n=len(incoming) - 5))
-        r = dialogs.question(
-            self, tr("Новые версии в Telegram"),
-            tr("В Telegram есть новые версии с других компьютеров: {n}.",
-               n=plural(len(incoming), "версия|версии|версий")) + "\n\n" + "\n".join(lines) + "\n\n"
-            + tr("Скачать их в папку проекта?\n{path}", path=self.root),
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
-        if r != QMessageBox.Yes:
-            self._done(tr("Новые версии не скачаны — их можно скачать позже в панели справа."))
-            return
-        self._dirty_retry = "sync_pull"
-        if self.snap and self.snap.get("changes"):
-            self.panel.pull(after="sync_pull")  # сначала предложит сохранить свои правки
-        else:
-            self._remote_op("sync_pull")
 
     def _checkout(self, target: str):
         force = False

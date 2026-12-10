@@ -724,6 +724,38 @@ T = {
         'Aby odrzucić, przeczytaj politykę do końca',
     'Открыть в браузере':
         'Otwórz w przeglądarce',
+    'В Telegram новые версии: {n} — чтобы забрать их, нажмите «Скачать изменения» в панели справа.':
+        'Nowe wersje w Telegramie: {n} — aby je pobrać, kliknij „Pobierz zmiany” w panelu po prawej.',
+    'Новые версии в Telegram: {names} — проекты отмечены точкой. Откройте проект и нажмите «Скачать изменения» справа.':
+        'Nowe wersje w Telegramie: {names} — projekty oznaczono kropką. Otwórz projekt i kliknij „Pobierz zmiany” po prawej.',
+    'В Telegram новые версии: {n} — откройте проект и нажмите «Скачать изменения» справа':
+        'Nowe wersje w Telegramie: {n} — otwórz projekt i kliknij „Pobierz zmiany” po prawej',
+    'Проверять новые версии':
+        'Sprawdzaj nowe wersje',
+    'При запуске и раз в 5 минут проверять Telegram и отмечать проекты с новыми версиями (скачиваете вы сами — в панели справа)':
+        'Przy uruchomieniu i co 5 minut sprawdzaj Telegram i oznaczaj projekty z nowymi wersjami (pobierasz je sam — w panelu po prawej)',
+    'Удалить версию v{v} файла «{name}» из хранилища? Она будет удалена из «Избранного» Telegram на всех устройствах, восстановить её будет нельзя. Остальные версии останутся.':
+        'Usunąć wersję v{v} pliku „{name}” z magazynu? Zostanie usunięta z Zapisanych wiadomości Telegrama na wszystkich urządzeniach i nie da się jej przywrócić. Pozostałe wersje zostaną.',
+    'Файл с тем же именем, загруженный снова, становится новой версией. Каждая версия хранится в Telegram целиком.':
+        'Plik o tej samej nazwie przesłany ponownie staje się nową wersją. Każda wersja jest przechowywana w Telegramie w całości.',
+    'Удалить «{name}» из хранилища вместе со всеми версиями ({n})? Файлы будут удалены из «Избранного» Telegram на всех устройствах, восстановить их будет нельзя.':
+        'Usunąć „{name}” z magazynu razem ze wszystkimi wersjami ({n})? Pliki zostaną usunięte z Zapisanych wiadomości Telegrama na wszystkich urządzeniach i nie da się ich przywrócić.',
+    'Версии ({n})…':
+        'Wersje ({n})…',
+    'Версий: {n} — меню «⋯» → «Версии»':
+        'Wersje: {n} — menu „⋯” → „Wersje”',
+    'уже были в хранилище, не загружены повторно: {n}':
+        'już były w magazynie, nie przesłano ponownie: {n}',
+    'Версия v{v} файла «{name}» удалена':
+        'Usunięto wersję v{v} pliku „{name}”',
+    'последняя':
+        'najnowsza',
+    'старых версий: {n}':
+        'starszych wersji: {n}',
+    'уже есть в хранилище — не загружен повторно':
+        'już jest w magazynie — nie przesłano ponownie',
+    'Проверка {name}':
+        'Sprawdzanie {name}',
     'Скачивание новых версий…':
         'Pobieranie nowych wersji…',
     'Скачать их в папки проектов на этом компьютере?':

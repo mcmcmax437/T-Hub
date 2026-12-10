@@ -287,6 +287,17 @@ class CardDelegate(QStyledItemDelegate):
             p.setBrush(QColor(theme.SELECTED))
             p.drawEllipse(badge)
             p.drawPixmap(int(badge.x() + 3), int(badge.y() + 3), self.cloud_icon)
+        if it.get("updates"):  # в Telegram новые версии — синяя точка с числом у папки
+            n = it["updates"]
+            text = str(n) if n < 100 else "99+"
+            p.setFont(self.f_badge)
+            w = max(20.0, QFontMetrics(self.f_badge).horizontalAdvance(text) + 12.0)
+            dot = QRectF(r.x() + 56, r.y() + 14, w, 20)
+            p.setPen(QPen(QColor(theme.CARD), 2))
+            p.setBrush(QColor(theme.ACCENT))
+            p.drawRoundedRect(dot, 10, 10)
+            p.setPen(QColor("white"))
+            p.drawText(dot, Qt.AlignCenter, text)
         if it.get("favorite"):
             p.setPen(QColor(theme.STAR))
             p.setFont(self.f_title)

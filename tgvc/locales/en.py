@@ -724,6 +724,38 @@ T = {
         'To decline, read the policy to the end',
     'Открыть в браузере':
         'Open in browser',
+    'В Telegram новые версии: {n} — чтобы забрать их, нажмите «Скачать изменения» в панели справа.':
+        'New versions in Telegram: {n} — to get them, click “Download changes” in the panel on the right.',
+    'Новые версии в Telegram: {names} — проекты отмечены точкой. Откройте проект и нажмите «Скачать изменения» справа.':
+        'New versions in Telegram: {names} — these projects are marked with a dot. Open a project and click “Download changes” on the right.',
+    'В Telegram новые версии: {n} — откройте проект и нажмите «Скачать изменения» справа':
+        'New versions in Telegram: {n} — open the project and click “Download changes” on the right',
+    'Проверять новые версии':
+        'Check for new versions',
+    'При запуске и раз в 5 минут проверять Telegram и отмечать проекты с новыми версиями (скачиваете вы сами — в панели справа)':
+        'On startup and every 5 minutes, check Telegram and mark projects that have new versions (you download them yourself in the panel on the right)',
+    'Удалить версию v{v} файла «{name}» из хранилища? Она будет удалена из «Избранного» Telegram на всех устройствах, восстановить её будет нельзя. Остальные версии останутся.':
+        "Delete version v{v} of “{name}” from Storage? It will be deleted from Telegram Saved Messages on all devices and can't be restored. The other versions stay.",
+    'Файл с тем же именем, загруженный снова, становится новой версией. Каждая версия хранится в Telegram целиком.':
+        'A file with the same name uploaded again becomes a new version. Each version is stored in Telegram in full.',
+    'Удалить «{name}» из хранилища вместе со всеми версиями ({n})? Файлы будут удалены из «Избранного» Telegram на всех устройствах, восстановить их будет нельзя.':
+        "Delete “{name}” from Storage together with all its versions ({n})? The files will be deleted from Telegram Saved Messages on all devices and can't be restored.",
+    'Версии ({n})…':
+        'Versions ({n})…',
+    'Версий: {n} — меню «⋯» → «Версии»':
+        'Versions: {n} — “⋯” menu → “Versions”',
+    'уже были в хранилище, не загружены повторно: {n}':
+        'already in Storage, not uploaded again: {n}',
+    'Версия v{v} файла «{name}» удалена':
+        'Version v{v} of “{name}” deleted',
+    'последняя':
+        'latest',
+    'старых версий: {n}':
+        'older versions: {n}',
+    'уже есть в хранилище — не загружен повторно':
+        'already in Storage — not uploaded again',
+    'Проверка {name}':
+        'Checking {name}',
     'Скачивание новых версий…':
         'Downloading new versions…',
     'Скачать их в папки проектов на этом компьютере?':

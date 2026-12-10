@@ -314,8 +314,9 @@ class SettingsPage(QWidget):
               tr("Сразу отправлять в Telegram после сохранения версии и загрузки файлов"), sep=False)
         self.sync_startup = Switch(setting("sync_on_startup", True))
         self.sync_startup.toggled.connect(lambda v: set_setting("sync_on_startup", v))
-        c.row(tr("Проверять при запуске"), self.sync_startup,
-              tr("При запуске проверять Telegram и спрашивать, скачивать ли новые версии проектов"))
+        c.row(tr("Проверять новые версии"), self.sync_startup,
+              tr("При запуске и раз в 5 минут проверять Telegram и отмечать проекты с новыми версиями "
+                 "(скачиваете вы сами — в панели справа)"))
         self.show_cloud = Switch(setting("show_cloud", True))
         self.show_cloud.toggled.connect(lambda v: (set_setting("show_cloud", v), self.projects_changed.emit()))
         c.row(tr("Проекты из Telegram"), self.show_cloud,
