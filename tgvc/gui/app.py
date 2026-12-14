@@ -92,6 +92,9 @@ def main() -> int:
     if os.path.exists(icon_path):
         app.setWindowIcon(QIcon(icon_path))
 
+    from .. import winshell
+    winshell.register_in_background()  # ярлык в «Пуске» и поиск по «thub» (только в собранной программе)
+
     worker = Worker()
     # Главное окно создаётся, только когда оно нужно (после входа): пока открыто окно входа, его нет,
     # и смене темы не приходится перекрашивать большое скрытое окно (~0,4 с задержки).

@@ -6,12 +6,16 @@
 """
 
 import math
+import weakref
 from pathlib import Path
 
 from PySide6.QtCore import (QAbstractListModel, QEvent, QModelIndex, QObject, QPoint, QRect, QRectF,
                             QRunnable, QSize, Qt, QThreadPool, Signal)
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QImage, QImageReader, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QAbstractItemView, QListView, QStyle, QStyledItemDelegate, QToolTip
+from PySide6.QtWidgets import (QAbstractItemView, QListView, QStyle, QStyledItemDelegate,
+                               QToolTip)
+
+from .. import config
 
 from ..i18n import tr
 from . import theme
@@ -25,6 +29,42 @@ SIZES = {  # размеры карточек в режиме сетки
     "file": QSize(244, 198),
 }
 LIST_ROW = 46
+
+# размер значков в сетке, как «Вид» в проводнике; общий для всех экранов, хранится в настройках
+# «Крупные» — обычный вид (базовый размер карточек), он же по умолчанию
+CARD_SIZES = (("small", 0.6, "Мелкие значки"), ("medium", 0.8, "Средние значки"),
+              ("large", 1.0, "Крупные значки"), ("huge", 1.3, "Огромные значки"))
+DEFAULT_SIZE = "large"
+_SCALES = {k: s for k, s, _ in CARD_SIZES}
+_VIEWS: "weakref.WeakSet[CardView]" = weakref.WeakSet()
+_SIZE: list[str] = []
+
+
+def card_size() -> str:
+    if not _SIZE:
+        v = config.load_config().get("card_size", DEFAULT_SIZE)
+        _SIZE.append(v if v in _SCALES else DEFAULT_SIZE)
+    return _SIZE[0]
+
+
+def card_scale() -> float:
+    return _SCALES[card_size()]
+
+
+def set_card_size(key: str) -> None:
+    """Сменить размер значков везде сразу и запомнить."""
+    if key not in _SCALES or key == card_size():
+        return
+    _SIZE[:] = [key]
+    config.update_config({"card_size": key})
+    for v in list(_VIEWS):
+        v.relayout()
+
+
+def step_card_size(delta: int) -> None:
+    keys = [k for k, _, _ in CARD_SIZES]
+    i = keys.index(card_size()) + delta
+    set_card_size(keys[max(0, min(len(keys) - 1, i))])
 
 
 # ---- миниатюры ------------------------------------------------------------------------
@@ -149,35 +189,86 @@ class CardDelegate(QStyledItemDelegate):
         self.cloud_icon = icon("cloud", theme.TEXT, 16).pixmap(16, 16)
         self.sync_on_icon = icon("sync", "#ffffff", 18).pixmap(18, 18)
         self.sync_off_icon = icon("sync", theme.MUTED, 18).pixmap(18, 18)
+        self._font_cache: dict = {}
+        self._origin = (QPoint(0, 0), 1.0)
 
-    # геометрия
-    def card_rect(self, option_rect: QRect) -> QRect:
-        return option_rect.adjusted(6, 6, -6, -6) if not self.list_mode else option_rect.adjusted(2, 2, -2, -2)
+    # геометрия. Карточка рисуется в «базовом» размере и масштабируется целиком (размер значков),
+    # поэтому вся раскладка ниже — в базовых координатах; *_rect() отдают их уже на экране.
+    @property
+    def scale(self) -> float:
+        return 1.0 if self.list_mode else card_scale()
 
-    def more_rect(self, option_rect: QRect) -> QRect:
-        r = self.card_rect(option_rect)
+    def _base(self, option_rect: QRect) -> QRect:
+        s = self.scale
+        if s == 1.0:
+            return option_rect
+        return QRect(0, 0, round(option_rect.width() / s), round(option_rect.height() / s))
+
+    def _out(self, option_rect: QRect, r: QRect) -> QRect:
+        s = self.scale
+        if s == 1.0:
+            return r
+        return QRect(option_rect.x() + round(r.x() * s), option_rect.y() + round(r.y() * s),
+                     round(r.width() * s), round(r.height() * s))
+
+    def _card(self, r: QRect) -> QRect:
+        return r.adjusted(6, 6, -6, -6) if not self.list_mode else r.adjusted(2, 2, -2, -2)
+
+    def _more(self, r: QRect) -> QRect:
+        r = self._card(r)
         if self.list_mode:
             return QRect(r.right() - 34, r.center().y() - 12, 26, 24)
         return QRect(r.right() - 36, r.top() + 8, 28, 22)
 
-    def sync_rect(self, option_rect: QRect, it: dict) -> QRect | None:
-        """Значок автосинхронизации — только у карточек проектов (правый нижний угол)."""
+    def _sync(self, r: QRect, it: dict) -> QRect | None:
         if it.get("kind") != "project" or "autosync" not in it:
             return None
-        r = self.card_rect(option_rect)
+        r = self._card(r)
         if self.list_mode:
             return QRect(r.right() - 66, r.center().y() - 13, 26, 26)
         return QRect(r.right() - 38, r.bottom() - 38, 28, 28)
 
+    def card_rect(self, option_rect: QRect) -> QRect:
+        return self._out(option_rect, self._card(self._base(option_rect)))
+
+    def more_rect(self, option_rect: QRect) -> QRect:
+        return self._out(option_rect, self._more(self._base(option_rect)))
+
+    def sync_rect(self, option_rect: QRect, it: dict) -> QRect | None:
+        """Значок автосинхронизации — только у карточек проектов (правый нижний угол)."""
+        r = self._sync(self._base(option_rect), it)
+        return None if r is None else self._out(option_rect, r)
+
     def _under_mouse(self, rect: QRect) -> bool:
-        return rect.contains(self.view.viewport().mapFromGlobal(QCursor.pos()))
+        """rect — в координатах отрисовки (базовых) текущей карточки."""
+        pos = self.view.viewport().mapFromGlobal(QCursor.pos())
+        o, s = self._origin
+        return rect.contains(QPoint(round((pos.x() - o.x()) / s), round((pos.y() - o.y()) / s)))
+
+    def _fonts(self, s: float):
+        """Шрифты для масштаба s: при рисовании с масштабом текст растёт мягче, чем картинка."""
+        key = round(s, 3)
+        f = self._font_cache.get(key)
+        if f is None:
+            k = 1.0 if s == 1.0 else s ** -0.6
+            f = []
+            for size, weight in ((10.5, QFont.DemiBold), (9.5, None), (8, QFont.Bold)):
+                font = QFont()
+                font.setPointSizeF(size * k)
+                if weight is not None:
+                    font.setWeight(weight)
+                f.append(font)
+            f = self._font_cache[key] = tuple(f)
+        return f
 
     def sizeHint(self, option, index):
         it = index.data(ROLE)
         if self.list_mode:
             return QSize(max(400, self.view.viewport().width() - 4), LIST_ROW)
-        return SIZES["project" if it["kind"] in ("project", "cloud") else
+        base = SIZES["project" if it["kind"] in ("project", "cloud") else
                      "file" if it["kind"] in ("file", "add") else "folder"]
+        s = self.scale
+        return base if s == 1.0 else QSize(round(base.width() * s), round(base.height() * s))
 
     def editorEvent(self, event, model, option, index):
         if event.type() == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
@@ -213,7 +304,16 @@ class CardDelegate(QStyledItemDelegate):
         p.save()
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
-        r = QRectF(self.card_rect(option.rect))
+        s = self.scale
+        base = self._base(option.rect)
+        if s != 1.0:
+            p.translate(option.rect.topLeft())
+            p.scale(s, s)
+            self._origin = (option.rect.topLeft(), s)
+        else:
+            self._origin = (QPoint(0, 0), 1.0)
+        self.f_title, self.f_sub, self.f_badge = self._fonts(s)
+        r = QRectF(self._card(base))
         hover = bool(option.state & QStyle.State_MouseOver)
         selected = bool(option.state & QStyle.State_Selected)
 
@@ -235,13 +335,13 @@ class CardDelegate(QStyledItemDelegate):
         else:
             self._paint_folder_card(p, r, it)
         if it["kind"] != "add" and (hover or selected or not self.list_mode):
-            mr = self.more_rect(option.rect)
+            mr = self._more(base)
             if hover and self._under_mouse(mr):  # подложка под «⋯» — видно, что это отдельная кнопка
                 p.setPen(Qt.NoPen)
                 p.setBrush(QColor(theme.SELECTED))
                 p.drawRoundedRect(QRectF(mr), mr.height() / 2, mr.height() / 2)
             p.drawPixmap(mr.center().x() - 9, mr.center().y() - 9, self.more_icon)
-        sr = self.sync_rect(option.rect, it)
+        sr = self._sync(base, it)
         if sr is not None and (it.get("autosync") or hover):
             self._paint_sync(p, QRectF(sr), bool(it.get("autosync")), self._under_mouse(sr))
         p.restore()
@@ -280,7 +380,8 @@ class CardDelegate(QStyledItemDelegate):
         p.drawText(QRectF(r.x(), r.center().y() + 8, r.width(), 24), Qt.AlignCenter, tr("Загрузить файлы"))
 
     def _paint_folder_card(self, p, r, it):
-        paint_folder(p, QRectF(r.x() + 18, r.y() + 20, 48, 40), it.get("color", theme.FOLDER_COLORS[0]))
+        paint_folder(p, QRectF(r.x() + 18, r.y() + 20, 48, 40), it.get("color", theme.FOLDER_COLORS[0]),
+                     it.get("emblem"))
         if it["kind"] == "cloud":
             badge = QRectF(r.x() + 52, r.y() + 46, 22, 22)
             p.setPen(Qt.NoPen)
@@ -374,7 +475,7 @@ class CardDelegate(QStyledItemDelegate):
         if it["kind"] == "file":
             self._preview(p, ic, it, 6, False)
         else:
-            paint_folder(p, ic.adjusted(0, 3, 0, -3), it.get("color", theme.FOLDER_COLORS[0]))
+            paint_folder(p, ic.adjusted(0, 3, 0, -3), it.get("color", theme.FOLDER_COLORS[0]), it.get("emblem"))
         x = r.x() + 54
         right_w = 300
         tw = r.width() - (x - r.x()) - right_w - 44
@@ -425,6 +526,24 @@ class CardView(QListView):
             self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
             self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         thumbs().updated.connect(self.model_.refresh_key)
+        _VIEWS.add(self)
+
+    def relayout(self):
+        """Размер значков поменялся — пересчитать сетку."""
+        self.setUniformItemSizes(False)  # сбросить запомненный размер ячейки
+        self.setUniformItemSizes(True)
+        self.doItemsLayout()
+        self._fit()
+        self.viewport().update()
+
+    def wheelEvent(self, e):
+        if e.modifiers() & Qt.ControlModifier and not self.delegate.list_mode:
+            d = e.angleDelta().y()
+            if d:
+                step_card_size(1 if d > 0 else -1)  # Ctrl + колесо — крупнее / мельче, как в проводнике
+            e.accept()
+            return
+        super().wheelEvent(e)
 
     def _button_at(self, idx, pos):
         """Какая кнопка карточки под точкой: ("more"|"sync", её прямоугольник) или None."""

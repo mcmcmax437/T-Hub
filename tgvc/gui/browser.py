@@ -17,9 +17,10 @@ from ..i18n import plural, tr, tr_msg
 from ..errors import DirtyWorktree, ProjectMissing
 from ..repo import Repo
 from . import dialogs, theme
-from .cards import CardView
+from .cards import CARD_SIZES, CardView, card_size, set_card_size
 from .common import friendly_error, human_size
 from .anim_widgets import FillButton
+from . import folder_style
 from .painting import icon, kind_of, paint_folder
 from .changes_panel import ChangesPanel, incoming_outgoing
 from .panes import PaneSplitter
@@ -38,12 +39,12 @@ _VERSION_CACHE: dict = {}
 _INCOMING_CACHE: dict = {}  # (папка, своя версия, версия в Telegram) → (входящие, число исходящих)
 
 
-def folder_pixmap(color: str, w: int = 52, h: int = 44) -> QPixmap:
+def folder_pixmap(color: str, w: int = 52, h: int = 44, emblem: str | None = None) -> QPixmap:
     pm = QPixmap(w * 2, h * 2)
     pm.setDevicePixelRatio(2)
     pm.fill(Qt.transparent)
     p = QPainter(pm)
-    paint_folder(p, QRectF(1, 1, w - 2, h - 2), color)
+    paint_folder(p, QRectF(1, 1, w - 2, h - 2), color, emblem)
     p.end()
     return pm
 
@@ -166,10 +167,24 @@ class ProjectBrowser(QWidget):
         grp.addButton(self.view_grid)
         grp.addButton(self.view_list)
         grp.buttonClicked.connect(lambda b: self._set_list_mode(b is self.view_list))
+        # размер значков: мелкие … огромные (как «Вид» в проводнике); ещё — Ctrl + колесо мыши
+        self.view_size = self._tool("zoom", "", None)
+        self.view_size.setPopupMode(QToolButton.InstantPopup)
+        self.view_size.setToolTip(tr("Размер значков (Ctrl + колесо мыши)"))
+        sm = QMenu(self.view_size)
+        sg = QActionGroup(sm)
+        for key, _, text in CARD_SIZES:
+            a = sm.addAction(tr(text), lambda k=key: self._set_card_size(k))
+            a.setCheckable(True)
+            a.setData(key)
+            sg.addAction(a)
+        sm.aboutToShow.connect(lambda: [a.setChecked(a.data() == card_size()) for a in sm.actions()])
+        self.view_size.setMenu(sm)
         seg = QHBoxLayout()
         seg.setSpacing(2)
         seg.addWidget(self.view_grid)
         seg.addWidget(self.view_list)
+        seg.addWidget(self.view_size)
         head.addLayout(seg)
 
         self.btn_upload = QPushButton("  " + tr("Загрузить"))
@@ -400,7 +415,7 @@ class ProjectBrowser(QWidget):
         if self.kind_filter != "all":  # фильтр — для одной папки/проекта, не переносится в другой
             self.kind_filter = "all"
             self._build_view_menus()
-        self.folder_icon.setPixmap(folder_pixmap(color))
+        self.update_header_icon()
         self.title.setText(Path(root).name)
         self.subtitle.setText(tr("загрузка…"))
         self.folders.set_items([])
@@ -566,6 +581,12 @@ class ProjectBrowser(QWidget):
         self.folders.set_list_mode(on)
         self.files.set_list_mode(on)
 
+    def _set_card_size(self, key: str):
+        if self.view_list.isChecked():  # размер значков — для сетки; переключаемся на неё
+            self.view_grid.setChecked(True)
+            self._set_list_mode(False)
+        set_card_size(key)
+
     def _render(self):
         if not self.snap:
             return
@@ -615,9 +636,12 @@ class ProjectBrowser(QWidget):
         if not self.filter and self.kind_filter == "all":
             file_items.append({"kind": "add", "title": ""})
 
-        folder_items = [{"kind": "folder", "title": d, "rel": prefix + d, "subtitle": files_word(c),
-                         "color": theme.FOLDER_COLORS[0], "tooltip": prefix + d}
-                        for d, c in sorted(folder_counts.items(), key=lambda x: x[0].lower())]
+        folder_items = []
+        for d, c in sorted(folder_counts.items(), key=lambda x: x[0].lower()):
+            st = folder_style.get(Path(self.root) / (prefix + d))
+            folder_items.append({"kind": "folder", "title": d, "rel": prefix + d, "subtitle": files_word(c),
+                                 "color": st.get("color") or theme.FOLDER_COLORS[0], "emblem": st.get("emblem"),
+                                 "tooltip": prefix + d})
         self.folders.set_items(folder_items)
         self.files.set_items(file_items)
         if self.filter and not file_items:
@@ -870,6 +894,10 @@ class ProjectBrowser(QWidget):
         if it["kind"] == "folder":
             m.addAction(tr("Открыть"), lambda: self.navigate(it["rel"]))
             m.addAction(tr("Показать в проводнике"), lambda: os.startfile(str(path)))
+            m.addSeparator()
+            folder_style.add_menus(m, self, it.get("color"), it.get("emblem"),
+                                   lambda c: self._style_folder(path, color=c),
+                                   lambda e: self._style_folder(path, emblem=e))
         else:
             m.addAction(tr("Открыть"), lambda: os.startfile(str(path)))
             m.addAction(tr("Показать в проводнике"),
@@ -879,6 +907,16 @@ class ProjectBrowser(QWidget):
         m.addAction(tr("Переименовать…"), lambda: self._rename(it))
         m.addAction(tr("Удалить"), lambda: self._delete(it))
         m.exec(gpos)
+
+    def _style_folder(self, path: Path, **values):
+        folder_style.update(path, **values)
+        self._render_key = None
+        self._render()
+
+    def update_header_icon(self):
+        """Папка проекта в заголовке — с его цветом и значком."""
+        if self.root:
+            self.folder_icon.setPixmap(folder_pixmap(self.color, emblem=folder_style.emblem(self.root)))
 
     def _file_history(self, rel: str):
         dlg = FileHistoryDialog(self.root, rel, self, worker=self.worker)
@@ -895,6 +933,7 @@ class ProjectBrowser(QWidget):
                 dialogs.warning(self, tr("Переименовать"), tr("Файл или папка с таким именем уже есть."))
                 return
             old.rename(new)
+            folder_style.move(old, new)
             self.refresh()
 
     def _delete(self, it):

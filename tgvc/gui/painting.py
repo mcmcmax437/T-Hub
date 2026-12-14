@@ -56,8 +56,9 @@ def type_color(name: str) -> str:
 
 # ---- папка ----------------------------------------------------------------------------
 
-def paint_folder(p: QPainter, r: QRectF, color: str) -> None:
-    """Папка в стиле macOS: задняя часть с ушком + передняя панель с градиентом."""
+def paint_folder(p: QPainter, r: QRectF, color: str, emblem: str | None = None) -> None:
+    """Папка в стиле macOS: задняя часть с ушком + передняя панель с градиентом.
+    emblem — значок на передней панели: «icon:<имя>» (рисованный) или «emoji:<символ>»."""
     c = QColor(color)
     w, h = r.width(), r.height()
     x, y = r.x(), r.y()
@@ -86,6 +87,86 @@ def paint_folder(p: QPainter, r: QRectF, color: str) -> None:
     p.setBrush(QBrush(g))
     p.drawRoundedRect(front, rad, rad)
     p.restore()
+    if emblem:
+        paint_emblem(p, front, c, emblem)
+
+
+# ---- значки на папках ---------------------------------------------------------------
+
+# рисованные значки, которые можно поставить на папку (имена из icon())
+EMBLEM_ICONS = ("star", "check", "warn", "lock", "key", "shield", "cloud", "database", "chart", "book",
+                "globe", "palette", "gear", "github", "send", "phone", "sun", "moon", "history", "info")
+# готовые эмодзи; можно вписать и любой свой
+EMBLEM_EMOJI = ("🎮", "🎨", "🎵", "📷", "🎬", "💼", "📚", "📝", "💻", "🚀", "❤️", "🔥", "⭐", "📦",
+                "🏠", "🧪", "💰", "🔒", "✅", "⚠️", "🌍", "🎓", "🛒", "🐱")
+_EMBLEM_CACHE: dict = {}
+
+
+def emblem_font(px: float) -> QFont:
+    f = QFont("Segoe UI Emoji")
+    f.setPixelSize(max(1, int(round(px))))
+    return f
+
+
+def paint_emblem(p: QPainter, front: QRectF, folder: QColor, emblem: str) -> None:
+    """Значок по центру передней панели папки: рисованный — «выдавлен» тоном папки, эмодзи — в цвете."""
+    kind, _, value = emblem.partition(":")
+    if not value:
+        return
+    size = min(front.width(), front.height()) * 0.62
+    box = QRectF(front.center().x() - size / 2, front.center().y() - size / 2, size, size)
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    if kind == "emoji":
+        p.setFont(emblem_font(size * 0.86))
+        p.setPen(QColor("#000000"))
+        p.drawText(box.adjusted(-size, -size * 0.2, size, size * 0.2), Qt.AlignCenter, value)
+    elif kind == "icon":
+        # резкость при любом масштабе: пиксмап в разрешении устройства, линии той же толщины
+        dev = p.transform().m11() * (p.device().devicePixelRatioF() if p.device() else 1)
+        ratio = max(2.0, math.ceil(dev * 2) / 2)
+        logical = max(8, int(round(size)))
+        dark = QColor(folder).darker(175)
+        dark.setAlpha(225)
+        light = QColor(255, 255, 255, 70)
+        for col, dy in ((light, 0.8), (dark, 0.0)):  # светлая тень снизу — эффект тиснения
+            key = (value, col.name(QColor.HexArgb), logical, ratio)
+            pm = _EMBLEM_CACHE.get(key)
+            if pm is None:
+                if len(_EMBLEM_CACHE) > 400:
+                    _EMBLEM_CACHE.clear()
+                pm = icon(value, col.name(QColor.HexArgb), logical, ratio=ratio,
+                          width=max(1.8, logical / 11), raw=True)
+                _EMBLEM_CACHE[key] = pm
+            p.drawPixmap(box.translated(0, dy * size / 18), pm, QRectF(pm.rect()))
+    p.restore()
+
+
+def emblem_glyph(emblem: str, size: int = 22) -> QPixmap:
+    """Сам значок без папки — для выбора значка в меню."""
+    kind, _, value = emblem.partition(":")
+    if kind == "icon":
+        return icon(value, theme.TEXT, size, width=1.8, raw=True)
+    pm = QPixmap(size * 2, size * 2)
+    pm.setDevicePixelRatio(2)
+    pm.fill(Qt.transparent)
+    q = QPainter(pm)
+    q.setFont(emblem_font(size * 0.82))
+    q.drawText(QRectF(-size, 0, size * 3, size), Qt.AlignCenter, value)
+    q.end()
+    return pm
+
+
+def emblem_preview(emblem: str | None, color: str, size: int = 28) -> QPixmap:
+    """Маленькая папка со значком — для меню и выбора значка."""
+    pm = QPixmap(size * 2, size * 2)
+    pm.setDevicePixelRatio(2)
+    pm.fill(Qt.transparent)
+    q = QPainter(pm)
+    paint_folder(q, QRectF(1, size * 0.1, size - 2, size * 0.82), color, emblem)
+    q.end()
+    return pm
 
 
 # ---- значки файлов ------------------------------------------------------------------
@@ -166,16 +247,16 @@ def _paint_video(p: QPainter, r: QRectF) -> None:
 
 # ---- иконки кнопок ------------------------------------------------------------------
 
-def icon(name: str, color: str | None = None, size: int = 18) -> QIcon:
+def icon(name: str, color: str | None = None, size: int = 18, ratio: float = 2, width: float = 1.7,
+         raw: bool = False):
     """Простые линейные иконки для кнопок интерфейса."""
     color = color or theme.TEXT
-    ratio = 2
-    pm = QPixmap(size * ratio, size * ratio)
+    pm = QPixmap(int(size * ratio), int(size * ratio))
     pm.setDevicePixelRatio(ratio)
     pm.fill(Qt.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing)
-    pen = QPen(QColor(color), 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    pen = QPen(QColor(color), width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
     p.setPen(pen)
     p.setBrush(Qt.NoBrush)
     s = size
@@ -263,6 +344,9 @@ def icon(name: str, color: str | None = None, size: int = 18) -> QIcon:
     elif name == "search":
         p.drawEllipse(QPointF(s * 0.44, s * 0.44), s * 0.24, s * 0.24)
         line(0.62, 0.62, 0.82, 0.82)
+    elif name == "zoom":  # размер значков: маленький и большой квадраты
+        p.drawRoundedRect(QRectF(s * 0.14, s * 0.52, s * 0.3, s * 0.3), s * 0.05, s * 0.05)
+        p.drawRoundedRect(QRectF(s * 0.5, s * 0.16, s * 0.36, s * 0.66), s * 0.06, s * 0.06)
     elif name == "back":
         line(0.6, 0.25, 0.37, 0.5)
         line(0.37, 0.5, 0.6, 0.75)
@@ -478,4 +562,4 @@ def icon(name: str, color: str | None = None, size: int = 18) -> QIcon:
         bite.addEllipse(QPointF(s * 0.68, s * 0.34), s * 0.28, s * 0.28)
         p.drawPath(full.subtracted(bite))
     p.end()
-    return QIcon(pm)
+    return pm if raw else QIcon(pm)

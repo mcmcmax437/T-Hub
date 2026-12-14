@@ -88,7 +88,7 @@ class UpdateDialog(dialogs.StyledDialog):
         self.btn_restart.setFocus()
 
     def _restart(self):
-        if self.worker is not None and not self.worker.idle():
+        if self.worker is not None and not self.worker.idle:  # idle — свойство Worker, не метод
             dialogs.information(self, tr("Подождите"),
                                 tr("Сейчас идёт работа с Telegram. Перезапустите после её завершения."))
             return

@@ -35,6 +35,7 @@ from .versions import auto_push
 from .anim_widgets import ThemeSwitch
 from .stats_page import StatsPage
 from .storage_page import StoragePage
+from . import folder_style
 from . import autosync
 
 ICON_PATH = os.path.join(os.path.dirname(__file__), "icon.png")
@@ -373,9 +374,7 @@ class MainWindow(QMainWindow):
             f"border-radius: 8px; text-align: left; padding: 0 12px; font-weight: 600; }}"
             f"QPushButton#updateButton:hover {{ background: {QColor(theme.GREEN).lighter(112).name()}; }}")
         self.btn_update.clicked.connect(self._start_update)
-        self.btn_update.setVisible(False)
-        sl.addSpacing(8)
-        sl.addWidget(self.btn_update)
+        self.btn_update.setVisible(False)  # стоит в самом низу панели — добавляется в конце
 
         sl.addSpacing(10)
         sl.addWidget(_sep())
@@ -449,6 +448,9 @@ class MainWindow(QMainWindow):
         self.progress.hide()
         ub.addWidget(self.progress)
         sl.addWidget(self.upload_box)
+        # кнопка «Обновить до X» — в левом нижнем углу окна
+        sl.addSpacing(6)
+        sl.addWidget(self.btn_update)
         return side
 
     def toggle_theme(self):
@@ -1073,7 +1075,8 @@ class MainWindow(QMainWindow):
             tip = path + ("\n" + tr("В Telegram новые версии: {n} — откройте проект и нажмите «Скачать "
                                      "изменения» справа", n=upd) if upd else "")
             items.append({"kind": "project", "title": info["name"], "subtitle": sub, "path": path,
-                          "color": project_color(path), "favorite": path in favs, "accent_select": True,
+                          "color": project_color(path), "emblem": folder_style.emblem(path),
+                          "favorite": path in favs, "accent_select": True,
                           "autosync": path in auto, "tooltip": tip, "updates": upd})
         if cfg.get("show_cloud", True) and not self.favorites_mode:
             for p in self.cloud_projects:
@@ -1139,10 +1142,8 @@ class MainWindow(QMainWindow):
                             lambda: self._toggle_autosync(path))
             a.setCheckable(True)
             a.setChecked(bool(it.get("autosync")))
-            colors = m.addMenu(tr("Цвет папки"))
-            for c in theme.FOLDER_COLORS:
-                a = colors.addAction(icon("folder", c, 16), "", lambda c=c: self._set_color(path, c))
-                a.setIconVisibleInMenu(True)
+            folder_style.add_menus(m, self, it.get("color"), it.get("emblem"),
+                                   lambda c: self._set_color(path, c), lambda e: self._set_emblem(path, e))
             m.addSeparator()
             m.addAction(tr("Убрать из списка"), lambda: self._forget(path))
         m.exec(gpos)
@@ -1189,7 +1190,13 @@ class MainWindow(QMainWindow):
         self.reload_projects()
         if path == self.current:
             self.browser.color = color
-            self.browser.folder_icon.setPixmap(__import__("tgvc.gui.browser", fromlist=["x"]).folder_pixmap(color))
+            self.browser.update_header_icon()
+
+    def _set_emblem(self, path, emblem):
+        folder_style.update(path, emblem=emblem)
+        self.reload_projects()
+        if path == self.current:
+            self.browser.update_header_icon()
 
     def _project_missing(self, path: str):
         name = project_info(path)["name"] if Path(path, DIRNAME, "config.json").is_file() else Path(path).name
