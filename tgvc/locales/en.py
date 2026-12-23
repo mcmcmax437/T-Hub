@@ -724,6 +724,10 @@ T = {
         'To decline, read the policy to the end',
     'Открыть в браузере':
         'Open in browser',
+    'Этот проект принадлежит другому аккаунту Telegram. Чтобы открыть его, войдите в тот аккаунт.':
+        'This project belongs to another Telegram account. To open it, log in to that account.',
+    'Скрыты проекты другого аккаунта Telegram: {n}. Папки на месте.':
+        'Projects of another Telegram account are hidden: {n}. The folders are still in place.',
     'В Telegram новые версии: {n} — чтобы забрать их, нажмите «Скачать изменения» в панели справа.':
         'New versions in Telegram: {n} — to get them, click “Download changes” in the panel on the right.',
     'Новые версии в Telegram: {names} — проекты отмечены точкой. Откройте проект и нажмите «Скачать изменения» справа.':

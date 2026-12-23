@@ -8,7 +8,7 @@ from PySide6.QtCore import QLibraryInfo, QLocale, QProcess, QSettings, QTimer, Q
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
-from .. import config, i18n
+from .. import accounts, config, i18n
 from ..i18n import tr
 from ..keys import encryption_on, has_local_key
 from ..remote import is_local_backend
@@ -17,6 +17,9 @@ from .common import APP_NAME, friendly_error
 from .login import LoginDialog
 from .main_window import MainWindow
 from .worker import Worker
+
+
+SHOW_ANYWAY_MS = 4000  # столько ждём ответа Telegram о входе; дольше (нет сети) — показать окно, работа с папками доступна
 
 
 def _needs_login() -> bool:
@@ -99,11 +102,13 @@ def main() -> int:
     # Главное окно создаётся, только когда оно нужно (после входа): пока открыто окно входа, его нет,
     # и смене темы не приходится перекрашивать большое скрытое окно (~0,4 с задержки).
     win = None
+    win_account, win_projects = None, []  # для какого аккаунта и с какими проектами создано главное окно
     started_with = (theme.current, i18n.current)  # в этих теме и языке собраны цвета и тексты модулей
 
     def main_window() -> MainWindow:
-        nonlocal win
+        nonlocal win, win_account, win_projects
         if win is None:
+            win_account, win_projects = config.load_config().get("account_id"), config.known_projects()
             win = MainWindow(worker)
             win.logout_requested.connect(logout)
             win.reset_requested.connect(reset)
@@ -118,6 +123,22 @@ def main() -> int:
             win.apply_theme()
             started_with = (theme.current, i18n.current)
 
+    def fits_account() -> bool:
+        """После подтверждения входа: главное окно создано для этого аккаунта? Нет — перезапуск, чтобы от
+        прежнего аккаунта в окне не осталось ничего (открытый проект, «Хранилище», очередь передач)."""
+        nonlocal win_account, win_projects
+        if win is None:
+            return True
+        now = config.load_config().get("account_id")
+        if win_account == now:
+            return True
+        if win_account or set(win_projects) - set(config.known_projects()):
+            restart(app, win)
+            return False
+        win_account, win_projects = now, config.known_projects()
+        win.open_last()
+        return True
+
     def login() -> bool:
         dlg = LoginDialog(worker, win if win is not None and win.isVisible() else None)
         accepted = dlg.exec() == QDialog.Accepted
@@ -126,23 +147,59 @@ def main() -> int:
             # и цвета/тексты модулей созданы при запуске — перезапуск после входа обновит всё
             restart(app, win)
             return False
-        if not accepted:
+        if not accepted or not fits_account():
             return False
         if dlg.account:
             main_window().set_account(dlg.account["name"], True, dlg.account.get("username"))
         return True
 
-    def check_session():
-        def err(e):
-            name = type(e).__name__
-            if name in ("NotLoggedIn", "AuthKeyUnregisteredError", "SessionRevokedError"):
-                if not login():
-                    app.quit()
-            else:
-                win.set_account("Telegram", connected=False)
-                win.show_message(friendly_error(e), 15000)
+    started = False
 
-        worker.submit(lambda: worker.remote().me(), lambda me: win.set_account(me["name"], True, me.get("username")), err)
+    def show_main():
+        """Показать главное окно; при первом показе — то, что делается после запуска."""
+        nonlocal started
+        main_window().show()
+        if not started:
+            started = True
+            QTimer.singleShot(400, on_started)
+
+    def login_again() -> None:
+        """Вход не выполнен: проекты и файлы не видны, пока пользователь не войдёт."""
+        accounts.sign_out()
+        app.setQuitOnLastWindowClosed(False)  # иначе закрытие окна входа завершило бы программу
+        win.set_account("Telegram", connected=None)  # заодно убирает раздел администратора
+        win.hide()
+        if login():
+            show_main()
+            app.setQuitOnLastWindowClosed(True)
+        else:
+            app.quit()
+
+    def check_session():
+        """Главное окно появляется, когда Telegram подтвердил вход. Нет ответа (нет сети) — через
+        SHOW_ANYWAY_MS: с папками на компьютере можно работать и без связи."""
+        waiting = QTimer(app)
+        waiting.setSingleShot(True)
+        waiting.timeout.connect(show_main)
+
+        def ok(me):
+            waiting.stop()
+            if not fits_account():
+                return
+            win.set_account(me["name"], True, me.get("username"))
+            show_main()
+
+        def err(e):
+            waiting.stop()
+            if type(e).__name__ in ("NotLoggedIn", "AuthKeyUnregisteredError", "SessionRevokedError"):
+                login_again()
+                return
+            show_main()
+            win.set_account("Telegram", connected=False)
+            win.show_message(friendly_error(e), 15000)
+
+        waiting.start(SHOW_ANYWAY_MS)
+        worker.submit(lambda: accounts.sign_in(worker.remote()), ok, err)
 
     def logout():
         def fn():
@@ -156,9 +213,7 @@ def main() -> int:
                 os.remove(config.key_path())
             except OSError:
                 pass
-            win.set_account("Telegram", connected=None)
-            if not login():
-                app.quit()
+            login_again()
 
         worker.submit(fn, done, lambda e: (dialogs.warning(win, tr("Ошибка"), friendly_error(e)), done()),
                       tr("Выход…"))
@@ -202,20 +257,24 @@ def main() -> int:
 
     def after_start(w):
         from .update_ui import show_finished
+        hidden = config.load_config().get("hidden_notice")
+        if hidden:
+            config.update_config(remove=["hidden_notice"])
+            w.show_message(tr("Скрыты проекты другого аккаунта Telegram: {n}. Папки на месте.", n=hidden), 20000)
         show_finished(w)          # только что обновились — «Что нового» (или почему не вышло)
         maybe_show_notice(w)
 
     if _needs_login():
         if not login():
             return 0
-        main_window().show()
-        QTimer.singleShot(400, lambda: (after_start(win), check_online(win)))
+        on_started = lambda: (after_start(win), check_online(win))
+        show_main()
     else:
-        main_window().show()
-        check_session()
         from .encryption import ask_once  # входили раньше, чем появился выбор, — спросить один раз
+        on_started = lambda: (after_start(win), ask_once(win, worker), check_online(win))
+        main_window()
+        check_session()
         win.check_license()
-        QTimer.singleShot(400, lambda: (after_start(win), ask_once(win, worker), check_online(win)))
     _start_telemetry(app)
     return app.exec()
 

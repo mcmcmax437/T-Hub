@@ -5,19 +5,44 @@
 
 import threading
 
-from PySide6.QtCore import QObject, Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QApplication, QProgressBar, QTextBrowser
+from PySide6.QtCore import QObject, QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices
+from PySide6.QtWidgets import QApplication, QProgressBar, QPushButton, QTextBrowser
 
 from .. import __version__, config, updater
 from ..i18n import tr
-from . import dialogs
+from . import dialogs, theme
+from .painting import icon
 
 RELEASES_URL = "https://github.com/mcmcmax437/T-Hub/releases/latest"
 
 
 def _mb(n: int) -> str:
     return f"{n / 1024 / 1024:.1f}"
+
+
+def update_button(on_click) -> QPushButton:
+    """Зелёная кнопка «Обновить до X» (главное окно и окно входа); скрыта, пока нет новой версии."""
+    b = QPushButton()
+    b.setObjectName("updateButton")
+    b.setIcon(icon("download", "#ffffff", 18))
+    b.setIconSize(QSize(18, 18))
+    b.setCursor(Qt.PointingHandCursor)
+    b.setMinimumHeight(38)
+    b.setAutoDefault(False)
+    b.setStyleSheet(
+        f"QPushButton#updateButton {{ background: {theme.GREEN}; color: #ffffff; border: none; "
+        f"border-radius: 8px; text-align: left; padding: 0 12px; font-weight: 600; }}"
+        f"QPushButton#updateButton:hover {{ background: {QColor(theme.GREEN).lighter(112).name()}; }}")
+    b.clicked.connect(on_click)
+    b.setVisible(False)
+    return b
+
+
+def show_on_button(b: QPushButton, info: dict) -> None:
+    b.setText("  " + tr("Обновить до {v}", v=info.get("latest_version")))
+    b.setToolTip(tr("Вышла новая версия T-Hub — скачать и установить"))
+    b.setVisible(True)
 
 
 class _Signals(QObject):

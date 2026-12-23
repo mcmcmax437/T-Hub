@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QFileDialog, QFrame, QHB
                                QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
-from .. import __version__, config, sync, telemetry
+from .. import accounts, __version__, config, sync, telemetry
 from .. import admin as admin_access
 from ..i18n import plural, tr, tr_msg
 from ..repo import DIRNAME, Repo
@@ -275,8 +275,12 @@ class MainWindow(QMainWindow):
         s = QSettings("TGVC", "TGVC")
         if s.value("geometry"):
             self.restoreGeometry(s.value("geometry"))
+        self.open_last()
+
+    def open_last(self):
+        """Список проектов текущего аккаунта и последний открытый из них."""
         self.reload_projects()
-        last = s.value("last_project")
+        last = QSettings("TGVC", "TGVC").value("last_project")
         if last and last in config.known_projects():
             self.open_project(last)
 
@@ -363,18 +367,8 @@ class MainWindow(QMainWindow):
 
         # вышла новая версия — зелёная кнопка; клик скачивает, проверяет и ставит обновление
         self.update_info = None
-        self.btn_update = QPushButton()
-        self.btn_update.setObjectName("updateButton")
-        self.btn_update.setIcon(icon("download", "#ffffff", 18))
-        self.btn_update.setIconSize(QSize(18, 18))
-        self.btn_update.setCursor(Qt.PointingHandCursor)
-        self.btn_update.setMinimumHeight(38)
-        self.btn_update.setStyleSheet(
-            f"QPushButton#updateButton {{ background: {theme.GREEN}; color: #ffffff; border: none; "
-            f"border-radius: 8px; text-align: left; padding: 0 12px; font-weight: 600; }}"
-            f"QPushButton#updateButton:hover {{ background: {QColor(theme.GREEN).lighter(112).name()}; }}")
-        self.btn_update.clicked.connect(self._start_update)
-        self.btn_update.setVisible(False)  # стоит в самом низу панели — добавляется в конце
+        from .update_ui import update_button
+        self.btn_update = update_button(self._start_update)  # стоит в самом низу панели — добавляется в конце
 
         sl.addSpacing(10)
         sl.addWidget(_sep())
@@ -1230,6 +1224,8 @@ class MainWindow(QMainWindow):
         if not folder:
             return
         if (Path(folder) / DIRNAME).exists():
+            if self._foreign(folder):
+                return
             config.remember_project(folder)
             self.open_project(folder)
             return
@@ -1246,6 +1242,14 @@ class MainWindow(QMainWindow):
         self.open_project(folder)
         self.show_message(tr("Проект создан. Загрузите файлы или сохраните первую версию."))
 
+    def _foreign(self, folder) -> bool:
+        """Проект другого аккаунта Telegram: сказать об этом и не открывать."""
+        if not accounts.is_foreign(folder):
+            return False
+        dialogs.information(self, APP_NAME, tr("Этот проект принадлежит другому аккаунту Telegram. Чтобы открыть его, "
+                                               "войдите в тот аккаунт."))
+        return True
+
     def open_existing(self):
         folder = QFileDialog.getExistingDirectory(self, tr("Папка проекта"), default_projects_dir())
         if not folder:
@@ -1254,6 +1258,8 @@ class MainWindow(QMainWindow):
             repo = Repo.find(Path(folder))
         except Exception as e:  # noqa: BLE001
             dialogs.warning(self, APP_NAME, friendly_error(e))
+            return
+        if self._foreign(repo.root):
             return
         config.remember_project(repo.root)
         self.open_project(str(repo.root))
@@ -1384,6 +1390,8 @@ class MainWindow(QMainWindow):
             return
         self._show_projects_page()
         if len(paths) == 1 and (Path(paths[0]) / DIRNAME).is_dir():  # перетащили сам проект T-Hub
+            if self._foreign(paths[0]):
+                return
             config.remember_project(paths[0])
             self._show_projects_page()
             self.open_project(paths[0])
@@ -1532,9 +1540,8 @@ class MainWindow(QMainWindow):
     def set_update(self, info: dict):
         """Сервер сообщил о новой версии — показать зелёную кнопку «Обновить до X»."""
         self.update_info = info
-        self.btn_update.setText("  " + tr("Обновить до {v}", v=info.get("latest_version")))
-        self.btn_update.setToolTip(tr("Вышла новая версия T-Hub — скачать и установить"))
-        self.btn_update.setVisible(True)
+        from .update_ui import show_on_button
+        show_on_button(self.btn_update, info)
 
     def _start_update(self):
         if self.update_info:

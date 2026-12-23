@@ -21,7 +21,9 @@ RETRY = 60.0         # с — пауза после ошибки отправк�
 
 
 def enabled() -> list[str]:
-    return list(config.load_config().get("autosync", []))
+    """Проекты с автосинхронизацией — только текущего аккаунта: чужие нельзя отправлять в это «Избранное»."""
+    cfg = config.load_config()
+    return config.own_projects(cfg.get("autosync", []), cfg)
 
 
 def is_enabled(path: str) -> bool:

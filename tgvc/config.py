@@ -68,23 +68,60 @@ def update_config(changes: dict | None = None, remove: tuple = ()) -> dict:
 
 
 def known_projects() -> list[str]:
-    """Локальные папки проектов, открытые в приложении."""
-    return [p for p in load_config().get("projects", []) if (Path(p) / ".tgvc" / "config.json").is_file()]
+    """Локальные папки проектов текущего аккаунта Telegram (см. accounts.py)."""
+    cfg = load_config()
+    return own_projects(cfg.get("projects", []), cfg)
+
+
+def own_projects(paths: list[str], cfg: dict) -> list[str]:
+    """Из этих папок — существующие проекты, доступные текущему аккаунту."""
+    acc, owners = cfg.get("account_id"), cfg.get("project_accounts", {})
+    if acc == "":  # вход не выполнен
+        return []
+    out = []
+    for path in paths:
+        p = project_config(path)
+        if p is not None and (acc is None or owners.get(p.get("project_id"), acc) == acc):
+            out.append(path)
+    return out
+
+
+def project_config(path) -> dict | None:
+    """Служебный config.json проекта; None — папки нет или это не проект."""
+    try:
+        return read_json(Path(path) / ".tgvc" / "config.json")
+    except (OSError, ValueError):
+        return None
+
+
+def set_account(account: str, owners: dict) -> None:
+    """Запомнить аккаунт и владельцев проектов одним шагом."""
+    with _io_lock:
+        cfg = load_config()
+        cfg["account_id"] = account
+        cfg["project_accounts"] = {**cfg.get("project_accounts", {}), **owners}
+        save_config(cfg)
 
 
 def remember_project(path) -> None:
-    cfg = load_config()
+    """Добавить в список (первым). Проект без владельца становится проектом текущего аккаунта."""
     p = str(Path(path).resolve())
-    lst = [x for x in cfg.get("projects", []) if x != p]
-    cfg["projects"] = [p] + lst
-    save_config(cfg)
+    pid = (project_config(p) or {}).get("project_id")
+    with _io_lock:
+        cfg = load_config()
+        cfg["projects"] = [p] + [x for x in cfg.get("projects", []) if x != p]
+        owners = cfg.setdefault("project_accounts", {})
+        if pid and cfg.get("account_id") and owners.get(pid, "?") == "?":
+            owners[pid] = cfg["account_id"]
+        save_config(cfg)
 
 
 def forget_project(path) -> None:
-    cfg = load_config()
     p = str(Path(path).resolve())
-    cfg["projects"] = [x for x in cfg.get("projects", []) if x != p]
-    save_config(cfg)
+    with _io_lock:
+        cfg = load_config()
+        cfg["projects"] = [x for x in cfg.get("projects", []) if x != p]
+        save_config(cfg)
 
 
 def session_path() -> str:

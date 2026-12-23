@@ -724,6 +724,10 @@ T = {
         'Aby odrzucić, przeczytaj politykę do końca',
     'Открыть в браузере':
         'Otwórz w przeglądarce',
+    'Этот проект принадлежит другому аккаунту Telegram. Чтобы открыть его, войдите в тот аккаунт.':
+        'Ten projekt należy do innego konta Telegram. Aby go otworzyć, zaloguj się na tamto konto.',
+    'Скрыты проекты другого аккаунта Telegram: {n}. Папки на месте.':
+        'Ukryto projekty innego konta Telegram: {n}. Foldery pozostały na miejscu.',
     'В Telegram новые версии: {n} — чтобы забрать их, нажмите «Скачать изменения» в панели справа.':
         'Nowe wersje w Telegramie: {n} — aby je pobrać, kliknij „Pobierz zmiany” w panelu po prawej.',
     'Новые версии в Telegram: {names} — проекты отмечены точкой. Откройте проект и нажмите «Скачать изменения» справа.':

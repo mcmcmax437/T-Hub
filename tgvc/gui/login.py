@@ -9,17 +9,18 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton,
                                QStackedWidget, QVBoxLayout, QWidget)
 
-from .. import config
-from .. import i18n
+from .. import accounts, config, i18n, telemetry
 from ..app_credentials import get_api
 from ..i18n import tr
 from ..keys import (MIN_PASSWORD, create_key, encryption_chosen, encryption_on, find_key_record, set_encryption,
                     unlock_key)
 from ..remote import is_local_backend, open_remote
 from . import encryption, theme
+from .ads import run_bg
 from .common import APP_NAME, add_reveal, friendly_error
 from .effects import ThemeReveal, ThemeSwitch
 from .painting import icon
+from .update_ui import show_on_button, start_update
 
 QR_SIZE = 232
 
@@ -229,7 +230,7 @@ def _theme_switch(on_theme, start: float | None = None) -> ThemeSwitch:
     return sw
 
 
-def _brand_panel(on_language=None, on_theme=None, switch_from: float | None = None) -> QWidget:
+def _brand_panel(on_language=None, on_theme=None, switch_from: float | None = None, on_update=None) -> QWidget:
     w = QWidget()
     w.setObjectName("brandPanel")
     w.setFixedWidth(300)
@@ -271,6 +272,12 @@ def _brand_panel(on_language=None, on_theme=None, switch_from: float | None = No
         lay.addLayout(r)
         lay.addSpacing(18)
     lay.addStretch(1)
+    w.update_btn = None
+    if on_update:  # обновиться можно до входа
+        from .update_ui import update_button
+        w.update_btn = update_button(on_update)
+        lay.addWidget(w.update_btn)
+        lay.addSpacing(10)
     controls = QHBoxLayout()
     controls.setSpacing(8)
     if on_language:  # выбор языка до входа; смена — перезапуск окна
@@ -313,6 +320,7 @@ class LoginDialog(QDialog):
         self.key_only = key_only
         self.account = None
         self.key_record = None
+        self.update_info = None
         self._qr_stop = True
         self._qr_running = False
         self._qr_url = ""
@@ -325,6 +333,8 @@ class LoginDialog(QDialog):
         self._switch_from = None  # положение ручки старого слайдера — новый доигрывает движение
         self._build()
         worker.bridge.busy.connect(self._on_busy)
+        if not key_only:
+            self._check_update()
 
         if key_only:
             self._prepare_key()
@@ -349,8 +359,11 @@ class LoginDialog(QDialog):
         if self.key_only:  # окно из настроек: тема и язык меняются там же
             panel = _brand_panel()
         else:
-            panel = _brand_panel(self._change_language, self._change_theme, self._switch_from)
+            panel = _brand_panel(self._change_language, self._change_theme, self._switch_from, self._start_update)
             self._switch_from = None
+            self.btn_update = panel.update_btn
+            if self.update_info:  # окно пересоздано при смене темы или языка
+                show_on_button(self.btn_update, self.update_info)
         self._theme_switch = panel.theme_switch
         root.addWidget(panel)
         right = QVBoxLayout()
@@ -436,6 +449,24 @@ class LoginDialog(QDialog):
 
         for name in self.PAGES:
             self.stack.addWidget(getattr(self, name))
+
+    # ---- обновление приложения до входа ---------------------------------------------
+
+    def _check_update(self):
+        """Есть ли версия новее (в фоне; без сети — ничего)."""
+        from .privacy import is_newer_app
+
+        def done(info, err):
+            if err or not info or not shiboken6.isValid(self) or not is_newer_app(info.get("latest_version")):
+                return
+            self.update_info = info
+            show_on_button(self.btn_update, info)
+
+        run_bg(telemetry.fetch_meta, done)
+
+    def _start_update(self):
+        # worker не передаём: он всё время занят ожиданием QR, а данных до входа не передаётся
+        start_update(self, self.update_info)
 
     # ---- общее -------------------------------------------------------------------
 
@@ -647,7 +678,7 @@ class LoginDialog(QDialog):
 
         def fn():
             r = self.worker.remote()
-            return r.me(), find_key_record(r)
+            return accounts.sign_in(r), find_key_record(r)
 
         def ok(res):
             self.account, self.key_record = res
