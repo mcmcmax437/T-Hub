@@ -724,6 +724,34 @@ T = {
         'To decline, read the policy to the end',
     'Открыть в браузере':
         'Open in browser',
+    'Связь прервалась — загрузка продолжится сама…':
+        'Connection lost — the download will resume by itself…',
+    'Нет связи с сервером загрузки. Скачанное сохранено — нажмите «Повторить», и загрузка продолжится с этого места.':
+        'No connection to the download server. What was downloaded is kept — click “Retry” to continue from there.',
+    'Telegram разрешает менять это не раньше чем через сутки после входа. Попробуйте завтра.':
+        'Telegram allows changing this only a day after login. Try again tomorrow.',
+    'Завершать неактивные входы через':
+        'End inactive logins after',
+    'Если столько не открывать T-Hub, Telegram попросит войти заново. Это настройка Telegram: она действует на все ваши устройства':
+        'If T-Hub is not opened for this long, Telegram will ask you to log in again. This is a Telegram setting: it applies to all your devices',
+    '1 неделю':
+        '1 week',
+    '1 месяц':
+        '1 month',
+    '3 месяца':
+        '3 months',
+    '6 месяцев':
+        '6 months',
+    '1 год':
+        '1 year',
+    '{n} дн.':
+        '{n} days',
+    'Telegram завершает входы, которыми не пользовались {n} дн. Срок можно увеличить: Настройки → Telegram.':
+        'Telegram ends logins not used for {n} days. You can make this longer: Settings → Telegram.',
+    'Работать без связи':
+        'Work offline',
+    'Telegram долго не отвечает. Можно подождать или открыть проекты без связи.':
+        'Telegram is taking long to respond. You can wait or open your projects offline.',
     'Этот проект принадлежит другому аккаунту Telegram. Чтобы открыть его, войдите в тот аккаунт.':
         'This project belongs to another Telegram account. To open it, log in to that account.',
     'Скрыты проекты другого аккаунта Telegram: {n}. Папки на месте.':

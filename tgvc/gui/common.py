@@ -43,6 +43,9 @@ def friendly_error(e: Exception) -> str:
         "AuthKeyUnregisteredError": tr("Сессия Telegram завершена. Войдите заново."),
         "RemoteConflict": tr_msg(str(e)),
         "NotLoggedIn": tr_msg(str(e)),
+        "SessionLost": tr("Сессия Telegram завершена. Войдите заново."),
+        "FreshResetAuthorisationForbiddenError": tr("Telegram разрешает менять это не раньше чем через сутки "
+                                                    "после входа. Попробуйте завтра."),
     }
     if name in known:
         return known[name]

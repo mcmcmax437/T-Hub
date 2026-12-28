@@ -313,6 +313,8 @@ class ChangesPanel(QFrame):
         snap = self.b.snap or {}
         if not root or self._checking or not snap.get("pushed"):
             return
+        if not self.window().isVisible():  # окно скрыто до входа; после показа проверит _auto_check
+            return
         self._checking = True
         self._update_remote(snap)
         worker = self.b.worker

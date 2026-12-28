@@ -1,39 +1,140 @@
 """Бэкенд «Избранное» Telegram через клиентский API (MTProto, Telethon)."""
 
+import asyncio
 import io
 import os
+import time
 
-from telethon.errors import FileReferenceExpiredError
+from telethon.errors import AuthKeyError, AuthKeyNotFound, FileReferenceExpiredError, UnauthorizedError
 from telethon.sync import TelegramClient
+from telethon.tl.functions.account import GetAuthorizationsRequest, SetAuthorizationTTLRequest
+from telethon.tl.functions.help import GetConfigRequest
+from telethon.tl.functions.updates import GetStateRequest
 from telethon.tl.types import DocumentAttributeFilename
 
-from ..errors import NotLoggedIn, TGVCError
+from .. import __version__
+from ..errors import NotLoggedIn, SessionLost, TGVCError
 from .base import Message, Progress, Remote
 
 ME = "me"  # «Избранное» — это диалог пользователя с самим собой
+ANSWER_TIMEOUT = 12  # с, на проверку входа
 RANGE_REQUEST = 128 * 1024  # кратно 4 КБ и делит 1 МБ — требования upload.getFile
 
 
 class TelegramRemote(Remote):
     def __init__(self, api_id: int, api_hash: str, session: str, interactive_login: bool = False,
                  require_auth: bool = True):
-        self.client = TelegramClient(session, api_id, api_hash, flood_sleep_threshold=600,
-                                     device_model="T-Hub", app_version="0.1")
+        self._new_client = lambda where: TelegramClient(where, api_id, api_hash, flood_sleep_threshold=600,
+                                                        device_model="T-Hub", app_version=__version__)
+        self._session = session
+        self.client = self._new_client(session)
         self._cache: dict[int, object] = {}
         self._phone = self._code_hash = None
         if interactive_login:
             # Telethon сам спросит номер телефона, код из Telegram и пароль 2FA.
             self.client.start()
-        else:
-            self.client.connect()
-            if require_auth and not self.client.is_user_authorized():
-                self.client.disconnect()
-                raise NotLoggedIn("Сессия Telegram не активна. Выполните: tgvc login")
+        elif require_auth:
+            try:
+                self._check_login()
+            except Exception as e:
+                if getattr(e, "dead_key", False):   # проверено трижды — окну входа не ждать этого ещё раз
+                    self.client.session.auth_key = None
+                self._close_client()
+                raise
+        # для окна входа подключается is_authorized()
 
     # ---- пошаговый вход (для графического интерфейса) -------------------------
 
+    def _check_login(self) -> None:
+        """SessionLost — только если Telegram прямо ответил, что вход недействителен.
+
+        client.is_user_authorized() не подходит: он считает выходом любую ошибку сервера, и временный сбой
+        Telegram отправлял пользователя входить заново. Здесь такие ошибки идут наверх как «нет связи».
+        """
+        for attempt in range(3):
+            try:
+                if attempt:
+                    self._reopen()
+                self._connect(self.client)
+                self._ask(self.client, GetStateRequest())
+                return
+            except (AuthKeyNotFound, asyncio.TimeoutError) as e:
+                # сервер не узнал ключ: отвечает «404» или молчит. Бывает и временно — переспросить
+                silent = isinstance(e, asyncio.TimeoutError)
+                if attempt == 2:
+                    raise SessionLost(dead_key=True) from e
+                if silent and attempt == 1 and not self._server_answers():
+                    raise ConnectionError("Telegram не отвечает") from e  # дело в связи, а не в ключе
+                if not silent:
+                    time.sleep(1 + attempt)
+            except AuthKeyError as e:     # например, одна и та же сессия работала на двух компьютерах
+                raise SessionLost(dead_key=True) from e
+            except UnauthorizedError as e:
+                raise SessionLost() from e
+
+    def _reopen(self) -> None:
+        """Чистый клиент с той же сессией: прежний мог остановиться вместе с ошибкой ключа."""
+        self._close_client()
+        self.client = self._new_client(self._session)
+
+    def _close_client(self) -> None:
+        try:
+            self.client.disconnect()
+        except Exception:  # noqa: BLE001 — Telethon повторяет здесь ошибку, из-за которой отключился
+            self.client.session.close()
+
+    # Ожидание ограничено: на незнакомый ключ сервер может не ответить совсем, и connect() ждал бы вечно.
+
+    @staticmethod
+    def _connect(client) -> None:
+        async def run():
+            await asyncio.wait_for(client.connect(), ANSWER_TIMEOUT)
+        client.loop.run_until_complete(run())
+
+    @staticmethod
+    def _ask(client, request):
+        async def run():
+            limit, client.flood_sleep_threshold = client.flood_sleep_threshold, 0
+            try:
+                return await asyncio.wait_for(client(request), ANSWER_TIMEOUT)
+            finally:
+                client.flood_sleep_threshold = limit
+        return client.loop.run_until_complete(run())
+
+    def _server_answers(self) -> bool:
+        """Отвечает ли Telegram по этой же сети новому ключу (временному, только в памяти)."""
+        probe = self._new_client(None)
+        try:
+            self._connect(probe)
+            self._ask(probe, GetConfigRequest())
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+        finally:
+            try:
+                probe.disconnect()
+            except Exception:  # noqa: BLE001
+                pass
+
     def is_authorized(self) -> bool:
-        return self.client.is_user_authorized()
+        """Для окна входа: False — можно входить (непригодный ключ при этом заменён новым)."""
+        try:
+            self._check_login()
+            return True
+        except SessionLost as e:
+            if e.dead_key:
+                self.client.session.auth_key = None
+                self._reopen()
+                self._connect(self.client)
+            return False
+
+    def login_ttl(self) -> int:
+        """Через сколько дней без использования Telegram завершает входы (настройка всего аккаунта)."""
+        return self.client(GetAuthorizationsRequest()).authorization_ttl_days
+
+    def set_login_ttl(self, days: int) -> int:
+        self.client(SetAuthorizationTTLRequest(days))
+        return self.login_ttl()
 
     def send_code(self, phone: str) -> None:
         self._phone = phone
@@ -55,7 +156,6 @@ class TelegramRemote(Remote):
         раз в 30 с). Возвращает True — вход выполнен, False — нужен облачный
         пароль, None — отменено (should_stop() вернул True).
         """
-        import asyncio
         from telethon.errors import SessionPasswordNeededError
 
         async def run():

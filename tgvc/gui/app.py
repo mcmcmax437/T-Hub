@@ -9,6 +9,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from .. import accounts, config, i18n
+from ..errors import NotLoggedIn, is_session_lost
 from ..i18n import tr
 from ..keys import encryption_on, has_local_key
 from ..remote import is_local_backend
@@ -17,9 +18,6 @@ from .common import APP_NAME, friendly_error
 from .login import LoginDialog
 from .main_window import MainWindow
 from .worker import Worker
-
-
-SHOW_ANYWAY_MS = 4000  # столько ждём ответа Telegram о входе; дольше (нет сети) — показать окно, работа с папками доступна
 
 
 def _needs_login() -> bool:
@@ -153,7 +151,7 @@ def main() -> int:
             main_window().set_account(dlg.account["name"], True, dlg.account.get("username"))
         return True
 
-    started = False
+    started = logging_in = False
 
     def show_main():
         """Показать главное окно; при первом показе — то, что делается после запуска."""
@@ -165,41 +163,71 @@ def main() -> int:
 
     def login_again() -> None:
         """Вход не выполнен: проекты и файлы не видны, пока пользователь не войдёт."""
+        nonlocal logging_in
+        if logging_in:
+            return
+        logging_in = True
         accounts.sign_out()
         app.setQuitOnLastWindowClosed(False)  # иначе закрытие окна входа завершило бы программу
         win.set_account("Telegram", connected=None)  # заодно убирает раздел администратора
         win.hide()
-        if login():
+        entered = login()
+        logging_in = False
+        if entered:
             show_main()
             app.setQuitOnLastWindowClosed(True)
         else:
             app.quit()
 
     def check_session():
-        """Главное окно появляется, когда Telegram подтвердил вход. Нет ответа (нет сети) — через
-        SHOW_ANYWAY_MS: с папками на компьютере можно работать и без связи."""
-        waiting = QTimer(app)
-        waiting.setSingleShot(True)
-        waiting.timeout.connect(show_main)
+        """Главное окно появляется, только когда Telegram подтвердил вход. Пока ответа нет — маленькое окно
+        «Подключение…»: с папками на компьютере можно работать и без связи, если пользователь так решит."""
+        from .connecting import ConnectingWindow
+        app.setQuitOnLastWindowClosed(False)
+        wait = ConnectingWindow()
+
+        def offline():
+            wait.finish()
+            show_main()
+            app.setQuitOnLastWindowClosed(True)
+
+        wait.offline.connect(offline)
+        wait.closed.connect(app.quit)
 
         def ok(me):
-            waiting.stop()
+            wait.finish()
             if not fits_account():
                 return
             win.set_account(me["name"], True, me.get("username"))
             show_main()
+            app.setQuitOnLastWindowClosed(True)
 
         def err(e):
-            waiting.stop()
-            if type(e).__name__ in ("NotLoggedIn", "AuthKeyUnregisteredError", "SessionRevokedError"):
+            wait.finish()
+            # прошлый вход завершён, а новый не подтверждён — без связи проекты тоже не показываем
+            if isinstance(e, NotLoggedIn) or is_session_lost(e) or config.load_config().get("account_id") == "":
                 login_again()
                 return
             show_main()
+            app.setQuitOnLastWindowClosed(True)
             win.set_account("Telegram", connected=False)
             win.show_message(friendly_error(e), 15000)
 
-        waiting.start(SHOW_ANYWAY_MS)
+        wait.show_later()
         worker.submit(lambda: accounts.sign_in(worker.remote()), ok, err)
+
+    def session_lost():
+        """Вход перестал действовать во время работы: закрыть открытые окна и показать вход."""
+        if logging_in or win is None or not win.isVisible():
+            return  # при запуске это обрабатывает check_session
+        for _ in range(10):
+            w = app.activeModalWidget()
+            if w is None:
+                break
+            w.close()
+        login_again()
+
+    worker.bridge.logged_out.connect(session_lost)
 
     def logout():
         def fn():

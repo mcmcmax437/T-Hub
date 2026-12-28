@@ -13,6 +13,7 @@ from typing import Callable
 from PySide6.QtCore import QObject, Signal
 
 from .. import sync
+from ..errors import is_session_lost
 from ..keys import load_cipher
 from ..remote import open_remote
 
@@ -21,6 +22,7 @@ class _Bridge(QObject):
     done = Signal(object, object, object)   # (on_ok, on_err), результат, ошибка
     progress = Signal(str, int, int)        # подпись, текущее, всего
     busy = Signal(bool, str)                # занят?, описание задачи
+    logged_out = Signal()                   # Telegram сообщил, что вход больше не действует
     queue = Signal(object)                  # очередь отправки (sync.queue_listener)
 
 
@@ -106,3 +108,5 @@ class Worker:
                     if "connect" in str(e).lower() or isinstance(e, (ConnectionError, OSError)):
                         self.reset_remote()
                 self.bridge.done.emit((on_ok, on_err), None, e)
+                if is_session_lost(e):
+                    self.bridge.logged_out.emit()

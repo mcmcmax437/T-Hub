@@ -12,13 +12,16 @@
 пользователю открывается страница релиза.
 """
 
+import errno
 import hashlib
+import http.client
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -28,6 +31,7 @@ from . import __version__, config
 ALLOWED_PREFIX = "https://github.com/mcmcmax437/T-Hub/releases/download/"
 EXE_NAME = "T-Hub.exe"
 CHUNK = 256 * 1024
+RETRY_WAITS = (2, 4, 8, 15, 30)   # паузы между попытками, пока связь не вернулась, с
 
 
 class UpdateError(Exception):
@@ -36,6 +40,10 @@ class UpdateError(Exception):
 
 class Cancelled(UpdateError):
     pass
+
+
+class ConnectionLost(UpdateError):
+    """Связь так и не вернулась; скачанное сохранено, следующая попытка продолжит."""
 
 
 def install_dir() -> Path:
@@ -76,34 +84,80 @@ def check_info(info: dict) -> None:
         raise UpdateError("no checksum for the update")
 
 
-def download(info: dict, progress=None, cancel: threading.Event | None = None) -> Path:
-    """Скачать zip релиза и сверить SHA-256. progress(done_bytes, total_bytes)."""
+def download(info: dict, progress=None, cancel: threading.Event | None = None, on_retry=None) -> Path:
+    """Скачать zip релиза и сверить SHA-256. progress(done_bytes, total_bytes).
+
+    Обрыв связи не начинает загрузку заново: после паузы она продолжается с того же места.
+    """
     check_info(info)
     url, sha = info["download_url"], info["download_sha256"].lower()
+    cancel = cancel or threading.Event()
     wd = work_dir()
-    shutil.rmtree(wd, ignore_errors=True)
     wd.mkdir(parents=True, exist_ok=True)
-    dst = wd / f"T-Hub-{info.get('latest_version') or 'new'}.zip"
-    req = urllib.request.Request(url, headers={"User-Agent": f"T-Hub/{__version__}"})
+    part = wd / f"{sha[:16]}.part"   # недокачанное: следующая попытка (и следующий запуск) продолжит с этого места
+    for old in wd.iterdir():
+        if old != part:
+            shutil.rmtree(old, ignore_errors=True) if old.is_dir() else old.unlink(missing_ok=True)
+    failures = 0
+    while True:
+        before = part.stat().st_size if part.exists() else 0
+        try:
+            _fetch(url, part, int(info.get("download_size") or 0), progress, cancel)
+            break
+        except (OSError, http.client.HTTPException) as e:  # обрыв, тайм-аут, нет сети
+            if getattr(e, "errno", None) in (errno.ENOSPC, errno.EACCES):   # диск, а не сеть
+                raise
+            if isinstance(e, urllib.error.HTTPError) and e.code < 500 and e.code not in (408, 429):
+                raise
+            got = part.stat().st_size if part.exists() else 0
+            failures = 0 if got > before else failures + 1   # считаем только попытки без продвижения
+            if failures >= len(RETRY_WAITS):
+                raise ConnectionLost(str(e)) from e
+            if on_retry:
+                on_retry()
+            if cancel.wait(RETRY_WAITS[failures]):
+                raise Cancelled("cancelled") from None
     h = hashlib.sha256()
-    done = 0
-    with urllib.request.urlopen(req, timeout=30) as r, open(dst, "wb") as f:
-        total = int(r.headers.get("Content-Length") or info.get("download_size") or 0)
-        while True:
-            if cancel is not None and cancel.is_set():
-                raise Cancelled("cancelled")
-            chunk = r.read(CHUNK)
-            if not chunk:
-                break
-            f.write(chunk)
+    with open(part, "rb") as f:
+        while chunk := f.read(CHUNK):
             h.update(chunk)
-            done += len(chunk)
-            if progress:
-                progress(done, total)
     if h.hexdigest() != sha:
-        dst.unlink(missing_ok=True)
+        part.unlink(missing_ok=True)
         raise UpdateError("checksum mismatch — the download is damaged or was altered")
+    dst = wd / f"T-Hub-{info.get('latest_version') or 'new'}.zip"
+    os.replace(part, dst)
     return dst
+
+
+def _fetch(url: str, part: Path, size: int, progress, cancel: threading.Event) -> None:
+    """Докачать part до конца файла; обрыв посередине — ConnectionError, скачанное остаётся."""
+    done = part.stat().st_size if part.exists() else 0
+    if size and done >= size:
+        if done == size:
+            return
+        part.unlink()
+        done = 0
+    headers = {"User-Agent": f"T-Hub/{__version__}"}
+    if done:
+        headers["Range"] = f"bytes={done}-"
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as r:
+        if done and r.status != 206:   # сервер отдаёт файл целиком — начать сначала
+            done = 0
+        length = int(r.headers.get("Content-Length") or 0)
+        total = done + length if length else size
+        with open(part, "ab" if done else "wb") as f:
+            while True:
+                if cancel.is_set():
+                    raise Cancelled("cancelled")
+                chunk = r.read1(CHUNK)   # сколько уже пришло — чтобы медленная сеть не теряла скачанное
+                if not chunk:
+                    break
+                f.write(chunk)
+                done += len(chunk)
+                if progress:
+                    progress(done, total)
+    if total and done < total:
+        raise ConnectionError("connection closed before the end of the file")
 
 
 def extract(zip_path: Path) -> Path:

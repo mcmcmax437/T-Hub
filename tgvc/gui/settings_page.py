@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QComboBox, QFileDi
 from .. import __version__, config, i18n
 from ..i18n import plural, tr
 from . import dialogs, theme
-from .common import APP_NAME, human_size
+from .common import APP_NAME, friendly_error, human_size
 from .painting import icon
 
 REPO_URL = "https://github.com/mcmcmax437/T-Hub"
@@ -183,6 +183,7 @@ class SettingsPage(QWidget):
     projects_changed = Signal()      # сортировка / папка по умолчанию
     view_changed = Signal()          # показ расширений файлов
     restart_requested = Signal()
+    ttl_known = Signal(int)          # срок неактивного входа в Telegram, дней
     theme_changed = Signal()         # тема выбрана — окно перекрашивается сразу
 
     def __init__(self, worker):
@@ -253,6 +254,13 @@ class SettingsPage(QWidget):
         bl.addWidget(self.btn_reconnect)
         c.rows.setContentsMargins(52, 12, 0, 4)
         c.add(box)
+        self.ttl = QComboBox()
+        self.ttl.setMinimumWidth(130)
+        self.ttl.setEnabled(False)
+        self.ttl.activated.connect(self._ttl_chosen)
+        c.row(tr("Завершать неактивные входы через"), self.ttl,
+              tr("Если столько не открывать T-Hub, Telegram попросит войти заново. Это настройка Telegram: "
+                 "она действует на все ваши устройства"), sep=False)
         out = QPushButton(tr("Выйти из аккаунта"))
         out.setObjectName("dangerLink")
         out.setCursor(Qt.PointingHandCursor)
@@ -276,6 +284,31 @@ class SettingsPage(QWidget):
             self.account.setText(tr("Нет связи с Telegram"))
             self.dot.setStyleSheet(f"color: {theme.RED};")
         self.btn_reconnect.setEnabled(True)
+        self.ttl.setEnabled(False)
+        if connected:
+            self.worker.submit(lambda: self.worker.remote().login_ttl(), self._show_ttl, lambda e: None)
+
+    def _show_ttl(self, days: int | None):
+        """Срок из Telegram; None — хранилище без входа (локальная папка)."""
+        self.ttl.clear()
+        if not days:
+            return
+        names = {7: tr("1 неделю"), 30: tr("1 месяц"), 90: tr("3 месяца"), 180: tr("6 месяцев"), 365: tr("1 год")}
+        for d in sorted({*names, days}):
+            self.ttl.addItem(names.get(d) or tr("{n} дн.", n=d), d)
+        self.ttl.setCurrentIndex(self.ttl.findData(days))
+        self.ttl.setEnabled(True)
+        self.ttl_known.emit(days)
+
+    def _ttl_chosen(self, _=None):
+        days = self.ttl.currentData()
+        self.ttl.setEnabled(False)
+
+        def err(e):
+            dialogs.warning(self, tr("Ошибка"), friendly_error(e))
+            self.worker.submit(lambda: self.worker.remote().login_ttl(), self._show_ttl, lambda e: None)
+
+        self.worker.submit(lambda: self.worker.remote().set_login_ttl(days), self._show_ttl, err)
 
     def _reconnect(self):
         self.btn_reconnect.setEnabled(False)

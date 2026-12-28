@@ -43,6 +43,13 @@ class Remote:
     def me(self) -> dict:
         raise NotImplementedError
 
+    def login_ttl(self) -> int | None:
+        """Через сколько дней без использования Telegram завершает вход; None — у хранилища нет входа."""
+        return None
+
+    def set_login_ttl(self, days: int) -> int | None:
+        return None
+
     def search(self, tag: str) -> list[Message]:
         """Сообщения «Избранного», содержащие метку, новые первыми."""
         raise NotImplementedError

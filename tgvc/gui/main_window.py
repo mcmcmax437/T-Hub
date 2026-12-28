@@ -298,6 +298,7 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self._build_projects_page())
         self.settings = SettingsPage(self.worker)
         self.settings.logout.connect(self._logout)
+        self.settings.ttl_known.connect(self._ttl_known)
         self.settings.reconnect.connect(self.reconnect)
         self.settings.reset_requested.connect(self.reset_requested.emit)
         self.settings.restart_requested.connect(self.restart_requested.emit)
@@ -636,6 +637,14 @@ class MainWindow(QMainWindow):
                            lambda e: (self.set_account(self.account_name.text(), False),
                                       self.show_message(friendly_error(e), 15000)),
                            tr("Переподключение к Telegram…"))
+
+    def _ttl_known(self, days: int):
+        """Telegram завершает входы слишком быстро — один раз подсказать, где это изменить."""
+        if days >= 180 or config.load_config().get("ttl_notice") == days:
+            return
+        config.update_config({"ttl_notice": days})
+        self.show_message(tr("Telegram завершает входы, которыми не пользовались {n} дн. Срок можно увеличить: "
+                             "Настройки → Telegram.", n=days), 20000)
 
     def show_message(self, text: str, ms: int = 9000):
         self.msg_label.setText(tr_msg(text))

@@ -47,6 +47,7 @@ def show_on_button(b: QPushButton, info: dict) -> None:
 
 class _Signals(QObject):
     progress = Signal(int, int)
+    retry = Signal()
     done = Signal(object, object)   # (папка с новыми файлами, ошибка)
 
 
@@ -74,11 +75,25 @@ class UpdateDialog(dialogs.StyledDialog):
         self.sig = _Signals()
         self.sig.progress.connect(self._progress)
         self.sig.done.connect(self._done)
+        self.sig.retry.connect(lambda: self.status.setText(tr("Связь прервалась — загрузка продолжится сама…")))
+        self.btn_retry = self.add_button(tr("Повторить"), "retry", "accent")
+        self.btn_retry.clicked.disconnect()
+        self.btn_retry.clicked.connect(self._start)
+        self._start()
+
+    def _start(self):
+        """Начать загрузку или продолжить её с места обрыва."""
+        self.btn_retry.setVisible(False)
+        self.bar.setRange(0, 0)
+        self.intro.setText(tr("Загрузка версии {v}…", v=self.info.get("latest_version")))
+        self.status.setText("")
+        self.btn_cancel.setText(tr("Отмена"))
         threading.Thread(target=self._work, daemon=True).start()
 
     def _work(self):
         try:
-            z = updater.download(self.info, lambda d, t: self.sig.progress.emit(d, t), self.cancel)
+            z = updater.download(self.info, lambda d, t: self.sig.progress.emit(d, t), self.cancel,
+                                 self.sig.retry.emit)
             self.sig.done.emit(updater.extract(z), None)
         except Exception as e:  # noqa: BLE001
             self.sig.done.emit(None, e)
@@ -98,7 +113,11 @@ class UpdateDialog(dialogs.StyledDialog):
             self.bar.setRange(0, 1)
             self.bar.setValue(0)
             self.intro.setText(tr("Не удалось загрузить обновление."))
-            self.status.setText(str(err))
+            self.status.setText(tr("Нет связи с сервером загрузки. Скачанное сохранено — нажмите «Повторить», "
+                                   "и загрузка продолжится с этого места.")
+                                if isinstance(err, updater.ConnectionLost) else str(err))
+            self.btn_retry.setVisible(True)
+            self.btn_retry.setFocus()
             self.btn_cancel.setText(tr("Закрыть"))
             return
         self.new_dir = new_dir

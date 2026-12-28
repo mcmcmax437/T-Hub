@@ -724,6 +724,34 @@ T = {
         'Aby odrzucić, przeczytaj politykę do końca',
     'Открыть в браузере':
         'Otwórz w przeglądarce',
+    'Связь прервалась — загрузка продолжится сама…':
+        'Połączenie przerwane — pobieranie zostanie wznowione automatycznie…',
+    'Нет связи с сервером загрузки. Скачанное сохранено — нажмите «Повторить», и загрузка продолжится с этого места.':
+        'Brak połączenia z serwerem pobierania. Pobrane dane zachowano — kliknij „Ponów”, aby kontynuować od tego miejsca.',
+    'Telegram разрешает менять это не раньше чем через сутки после входа. Попробуйте завтра.':
+        'Telegram pozwala to zmienić dopiero dobę po zalogowaniu. Spróbuj jutro.',
+    'Завершать неактивные входы через':
+        'Kończ nieaktywne sesje po',
+    'Если столько не открывать T-Hub, Telegram попросит войти заново. Это настройка Telegram: она действует на все ваши устройства':
+        'Jeśli T-Hub nie będzie otwierany przez ten czas, Telegram poprosi o ponowne logowanie. To ustawienie Telegrama: dotyczy wszystkich Twoich urządzeń',
+    '1 неделю':
+        '1 tygodniu',
+    '1 месяц':
+        '1 miesiącu',
+    '3 месяца':
+        '3 miesiącach',
+    '6 месяцев':
+        '6 miesiącach',
+    '1 год':
+        '1 roku',
+    '{n} дн.':
+        '{n} dniach',
+    'Telegram завершает входы, которыми не пользовались {n} дн. Срок можно увеличить: Настройки → Telegram.':
+        'Telegram kończy sesje nieużywane przez {n} dni. Możesz wydłużyć ten czas: Ustawienia → Telegram.',
+    'Работать без связи':
+        'Pracuj offline',
+    'Telegram долго не отвечает. Можно подождать или открыть проекты без связи.':
+        'Telegram długo nie odpowiada. Możesz poczekać lub otworzyć projekty offline.',
     'Этот проект принадлежит другому аккаунту Telegram. Чтобы открыть его, войдите в тот аккаунт.':
         'Ten projekt należy do innego konta Telegram. Aby go otworzyć, zaloguj się na tamto konto.',
     'Скрыты проекты другого аккаунта Telegram: {n}. Папки на месте.':
